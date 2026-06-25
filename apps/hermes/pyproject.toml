@@ -1,0 +1,18 @@
+[project]
+name = "hermes"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "hermes-agent[web]>=0.17.0",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = []
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

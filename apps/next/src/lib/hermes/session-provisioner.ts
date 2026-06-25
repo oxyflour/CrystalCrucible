@@ -1,0 +1,61 @@
+import { randomBytes } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { type HermesModelConfig, writeHermesModelConfig } from "./model-config";
+import { writeHermesEnvFile } from "./process-env";
+import { getSessionLogPaths, type HermesSessionLogPaths } from "./session-logs";
+
+export type HermesSessionProvision = {
+  homeDir: string;
+  logPaths: HermesSessionLogPaths;
+  port: number;
+  apiKey: string;
+  modelName: string;
+  baseUrl: string;
+  envValues: Record<string, string>;
+};
+
+export async function provisionHermesSession({
+  dataDir,
+  slug,
+  host,
+  allocatePort,
+  modelConfig,
+  gatewayAllowAllUsers = process.env.HERMES_GATEWAY_ALLOW_ALL_USERS ?? "true",
+}: {
+  dataDir: string;
+  slug: string;
+  host: string;
+  allocatePort: () => Promise<number>;
+  modelConfig: HermesModelConfig;
+  gatewayAllowAllUsers?: string;
+}): Promise<HermesSessionProvision> {
+  const homeDir = path.join(dataDir, slug);
+  const logPaths = getSessionLogPaths(homeDir);
+  await mkdir(path.dirname(logPaths.stdout), { recursive: true });
+  const port = await allocatePort();
+  const apiKey = randomBytes(32).toString("hex");
+  const modelName = slug;
+  const envValues = {
+    API_SERVER_ENABLED: "true",
+    API_SERVER_HOST: host,
+    API_SERVER_PORT: String(port),
+    API_SERVER_KEY: apiKey,
+    API_SERVER_MODEL_NAME: modelName,
+    GATEWAY_ALLOW_ALL_USERS: gatewayAllowAllUsers,
+    ...modelConfig.env,
+  };
+
+  await writeHermesEnvFile(path.join(homeDir, ".env"), envValues);
+  await writeHermesModelConfig(path.join(homeDir, "config.yaml"), modelConfig);
+
+  return {
+    homeDir,
+    logPaths,
+    port,
+    apiKey,
+    modelName,
+    baseUrl: `http://${host}:${port}/v1`,
+    envValues,
+  };
+}

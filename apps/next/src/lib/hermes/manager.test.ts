@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { getHermesModelConfigFromEnv } from "./manager";
+
+describe("getHermesModelConfigFromEnv", () => {
+  it("maps DeepSeek convenience config without copying OpenAI compatibility env", () => {
+    const config = getHermesModelConfigFromEnv(env({
+      HERMES_MODEL: "deepseek-chat",
+      HERMES_MODEL_PROVIDER: "deepseek",
+      HERMES_MODEL_BASE_URL: "https://api.deepseek.com",
+      HERMES_MODEL_API_KEY: "model-key",
+      OPENAI_API_KEY: "stale-openai-key",
+      OPENAI_API_BASE: "https://stale.example",
+    }));
+
+    expect(config).toMatchObject({
+      defaultModel: "deepseek-chat",
+      provider: "deepseek",
+      baseUrl: "https://api.deepseek.com",
+      env: {
+        HERMES_INFERENCE_PROVIDER: "deepseek",
+        DEEPSEEK_API_KEY: "model-key",
+        DEEPSEEK_BASE_URL: "https://api.deepseek.com",
+      },
+    });
+    expect(config.env).not.toHaveProperty("OPENAI_API_KEY");
+    expect(config.env).not.toHaveProperty("OPENAI_API_BASE");
+  });
+
+  it("supports custom OpenAI-compatible providers through explicit env keys", () => {
+    const config = getHermesModelConfigFromEnv(env({
+      HERMES_MODEL: "custom-model",
+      HERMES_MODEL_PROVIDER: "custom",
+      HERMES_MODEL_BASE_URL: "https://openai-compatible.example/v1",
+      HERMES_MODEL_API_KEY: "model-key",
+      HERMES_PROVIDER_ENV_KEYS: "OPENAI_API_KEY",
+      DEEPSEEK_API_KEY: "stale-deepseek-key",
+    }));
+
+    expect(config).toMatchObject({
+      defaultModel: "custom-model",
+      provider: "custom",
+      baseUrl: "https://openai-compatible.example/v1",
+      env: {
+        HERMES_INFERENCE_PROVIDER: "custom",
+        OPENAI_API_KEY: "model-key",
+      },
+    });
+    expect(config.env).not.toHaveProperty("DEEPSEEK_API_KEY");
+    expect(config.env).not.toHaveProperty("OPENAI_API_BASE");
+  });
+
+  it("maps OpenAI convenience config to OPENAI_API_KEY without OPENAI_API_BASE", () => {
+    const config = getHermesModelConfigFromEnv(env({
+      HERMES_MODEL: "gpt-4.1",
+      HERMES_MODEL_PROVIDER: "openai",
+      HERMES_MODEL_BASE_URL: "https://api.openai.com/v1",
+      HERMES_MODEL_API_KEY: "model-key",
+    }));
+
+    expect(config.env).toMatchObject({
+      HERMES_INFERENCE_PROVIDER: "openai",
+      OPENAI_API_KEY: "model-key",
+    });
+    expect(config.env).not.toHaveProperty("OPENAI_API_BASE");
+  });
+});
+
+function env(values: Record<string, string>): NodeJS.ProcessEnv {
+  return values as NodeJS.ProcessEnv;
+}

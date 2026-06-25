@@ -1,0 +1,32 @@
+{
+  "name": "@crystal-crucible/next",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "lint": "next lint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.51",
+    "@copilotkit/react-core": "1.61.1",
+    "@copilotkit/react-ui": "1.61.1",
+    "@copilotkit/runtime": "1.61.1",
+    "ai": "6.0.209",
+    "next": "16.2.9",
+    "openai": "^6.45.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "zod": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "25.0.3",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.9.3",
+    "vitest": "4.1.9"
+  }
+}
