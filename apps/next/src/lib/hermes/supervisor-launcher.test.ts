@@ -6,7 +6,9 @@ describe("launchHermesSupervisor", () => {
     const child = { killed: false, exitCode: null };
     const spawn = vi.fn<SpawnLike>(() => child);
     const originalOpenAiKey = process.env.OPENAI_API_KEY;
+    const originalGitBashPath = process.env.HERMES_GIT_BASH_PATH;
     process.env.OPENAI_API_KEY = "stale-openai-key";
+    process.env.HERMES_GIT_BASH_PATH = "/git/bash";
 
     try {
       const launch = launchHermesSupervisor({
@@ -67,6 +69,8 @@ describe("launchHermesSupervisor", () => {
       );
       expect(spawn.mock.calls[0][2].env).toMatchObject({
         HERMES_HOME: "/data/alice",
+        PYTHONPATH: expect.stringContaining("/repo/apps/hermes"),
+        HERMES_GIT_BASH_PATH: "/git/bash",
         API_SERVER_PORT: "18765",
         API_SERVER_MODEL_NAME: "alice",
         DEEPSEEK_API_KEY: "test-key",
@@ -78,6 +82,11 @@ describe("launchHermesSupervisor", () => {
         delete process.env.OPENAI_API_KEY;
       } else {
         process.env.OPENAI_API_KEY = originalOpenAiKey;
+      }
+      if (originalGitBashPath === undefined) {
+        delete process.env.HERMES_GIT_BASH_PATH;
+      } else {
+        process.env.HERMES_GIT_BASH_PATH = originalGitBashPath;
       }
     }
   });

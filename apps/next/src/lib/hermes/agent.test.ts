@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-import { createHermesAgent, HermesOpenAIAdapter } from "./agent";
+import { streamText } from "ai";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHermesAgent, filterHermesOpenAISseFetch, HermesOpenAIAdapter } from "./agent";
 import { getHermesManager } from "./manager";
 import type { ManagedHermesSession } from "./process-manager";
 
@@ -23,6 +24,11 @@ const session = {
   },
   lastSeen: 0,
 } satisfies ManagedHermesSession;
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("createHermesAgent", () => {
   it("uses the user's Hermes session as a CopilotKit chat model", async () => {
@@ -58,3 +64,87 @@ describe("HermesOpenAIAdapter", () => {
     expect(model.modelId).toBe("alice");
   });
 });
+
+describe("filterHermesOpenAISseFetch", () => {
+  it("removes Hermes progress events from OpenAI-compatible chat streams", async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"role":"assistant"}}]}',
+      "",
+      "event: hermes.tool.progress",
+      'data: {"tool":"search_files","label":"mcp","status":"running"}',
+      "",
+      'data: {"choices":[{"delta":{"content":"ok"}}]}',
+      "",
+      "data: [DONE]",
+      "",
+    ].join("\n");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(sse, { headers: { "content-type": "text/event-stream" } })),
+    );
+
+    const response = await filterHermesOpenAISseFetch(
+      "http://127.0.0.1:18765/v1/chat/completions",
+      { method: "POST" },
+    );
+
+    const body = await response.text();
+    expect(body).toContain('data: {"choices":[{"delta":{"role":"assistant"}}]}');
+    expect(body).toContain('data: {"choices":[{"delta":{"content":"ok"}}]}');
+    expect(body).toContain("data: [DONE]");
+    expect(body).not.toContain("hermes.tool.progress");
+    expect(body).not.toContain("search_files");
+  });
+
+  it("leaves non-chat SSE responses unchanged", async () => {
+    const sse = [
+      "event: hermes.tool.progress",
+      'data: {"tool":"search_files","status":"running"}',
+      "",
+    ].join("\n");
+    const original = new Response(sse, { headers: { "content-type": "text/event-stream" } });
+    vi.stubGlobal("fetch", vi.fn(async () => original));
+
+    const response = await filterHermesOpenAISseFetch("http://127.0.0.1:18765/v1/models");
+
+    expect(response).toBe(original);
+    expect(await response.text()).toBe(sse);
+  });
+
+  it("lets the AI SDK parse Hermes chat streams that include progress events", async () => {
+    const sse = [
+      openAIChunk('{"content":"ok"}', null),
+      "",
+      "event: hermes.tool.progress",
+      'data: {"tool":"search_files","label":"mcp","status":"running"}',
+      "",
+      openAIChunk("{}", "stop"),
+      "",
+      "data: [DONE]",
+      "",
+    ].join("\n");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(sse, { headers: { "content-type": "text/event-stream" } })),
+    );
+
+    const model = new HermesOpenAIAdapter(session).getLanguageModel();
+    const result = streamText({ model, prompt: "hello" });
+
+    await expect(result.text).resolves.toBe("ok");
+  });
+});
+
+function openAIChunk(delta: string, finishReason: string | null): string {
+  return [
+    "data: {",
+    '"id":"chatcmpl-test",',
+    '"object":"chat.completion.chunk",',
+    '"created":0,',
+    '"model":"alice",',
+    `"choices":[{"index":0,"delta":${delta},"finish_reason":${JSON.stringify(finishReason)}}]`,
+    "}",
+  ].join("");
+}

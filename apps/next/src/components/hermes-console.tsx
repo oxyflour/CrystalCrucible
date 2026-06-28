@@ -2,15 +2,26 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2";
+import { useHermesFrontendTool } from "@/lib/frontend-tools/use-hermes-frontend-tool";
 import { HERMES_USER_HEADER } from "@/lib/hermes/user";
+
+const NOTICE_TOOL_SCHEMA = {
+  type: "object",
+  properties: {
+    message: {
+      type: "string",
+      description: "Short message to display in the current browser UI.",
+    },
+  },
+  required: ["message"],
+};
 
 export function HermesConsole() {
   const [activeUserId, setActiveUserId] = useState("");
+  const [frontendNotice, setFrontendNotice] = useState("");
 
   useEffect(() => {
-    const stored = window.localStorage.getItem("hermes-user-id");
-    const userId = stored || `user-${crypto.randomUUID().slice(0, 8)}`;
-    window.localStorage.setItem("hermes-user-id", userId);
+    const userId = getOrCreateBrowserUserId();
     setActiveUserId(userId);
   }, []);
 
@@ -36,8 +47,28 @@ export function HermesConsole() {
     [activeUserId],
   );
 
+  useHermesFrontendTool<{ message?: unknown }>({
+    userId: activeUserId,
+    enabled: Boolean(activeUserId),
+    name: "show_frontend_notice",
+    description: "Show a short notice in the current CrystalCrucible browser UI.",
+    inputSchema: NOTICE_TOOL_SCHEMA,
+    handler: ({ message }) => {
+      const text = typeof message === "string" && message.trim()
+        ? message.trim().slice(0, 240)
+        : "Hermes called the browser tool.";
+      setFrontendNotice(text);
+      return { displayed: true, message: text };
+    },
+  });
+
   return (
     <main className="shell">
+      {frontendNotice ? (
+        <div className="frontend-notice" role="status">
+          {frontendNotice}
+        </div>
+      ) : null}
       <section className="chat-panel" aria-label="Hermes chat">
         {activeUserId ? (
           <CopilotKit
@@ -62,4 +93,31 @@ export function HermesConsole() {
       </section>
     </main>
   );
+}
+
+function getOrCreateBrowserUserId(): string {
+  const stored = readStoredUserId();
+  const userId = stored || `user-${createBrowserIdSuffix()}`;
+  try {
+    window.localStorage.setItem("hermes-user-id", userId);
+  } catch {
+    // The in-app browser can deny storage access; the in-memory id is enough.
+  }
+  return userId;
+}
+
+function readStoredUserId(): string {
+  try {
+    return window.localStorage.getItem("hermes-user-id") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function createBrowserIdSuffix(): string {
+  const randomUUID = window.crypto?.randomUUID;
+  if (typeof randomUUID === "function") {
+    return randomUUID.call(window.crypto).slice(0, 8);
+  }
+  return Math.random().toString(36).slice(2, 10);
 }

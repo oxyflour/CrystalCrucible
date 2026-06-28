@@ -1,0 +1,18 @@
+{
+  "tools": [
+    {
+      "name": "show_frontend_notice",
+      "description": "Show a short notice in the current CrystalCrucible browser UI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Short message to display in the current browser UI."
+          }
+        },
+        "required": ["message"]
+      }
+    }
+  ]
+}

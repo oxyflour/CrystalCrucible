@@ -19,16 +19,9 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 
-DEFAULT_COMMAND = [
-    "uv",
-    "run",
-    "hermes",
-    "gateway",
-    "run",
-    "--replace",
-    "--force",
-    "--accept-hooks",
-]
+DEFAULT_COMMAND = ["uv", "run", "hermes", "gateway", "run", "--replace", "--force", "--accept-hooks"]
+
+STDIN_CLOSED = object()
 
 
 def upsert_env_file(path: Path, values: dict[str, str]) -> None:
@@ -60,14 +53,8 @@ def upsert_env_file(path: Path, values: dict[str, str]) -> None:
 
 
 def build_child_env(
-    *,
-    base_env: dict[str, str],
-    home: Path,
-    host: str,
-    port: int,
-    api_key: str,
-    model_name: str,
-    cors_origins: str | None = None,
+    *, base_env: dict[str, str], home: Path, host: str, port: int, api_key: str,
+    model_name: str, cors_origins: str | None = None
 ) -> dict[str, str]:
     env = dict(base_env)
     env.update(
@@ -87,13 +74,8 @@ def build_child_env(
 
 
 def write_gateway_env(
-    *,
-    home: Path,
-    host: str,
-    port: int,
-    api_key: str,
-    model_name: str,
-    cors_origins: str | None = None,
+    *, home: Path, host: str, port: int, api_key: str, model_name: str,
+    cors_origins: str | None = None
 ) -> None:
     values = {
         "API_SERVER_ENABLED": "true",
@@ -125,18 +107,17 @@ def terminate_process_tree(process: subprocess.Popen, grace_seconds: float = 5.0
         return
 
     if os.name == "nt":
-        process.terminate()
+        subprocess.run(
+            ["taskkill", "/pid", str(process.pid), "/t", "/f"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
         try:
             process.wait(timeout=grace_seconds)
-            return
         except subprocess.TimeoutExpired:
-            subprocess.run(
-                ["taskkill", "/pid", str(process.pid), "/t", "/f"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            return
+            pass
+        return
 
     try:
         os.killpg(os.getpgid(process.pid), signal.SIGTERM)
@@ -159,15 +140,12 @@ def terminate_process_tree(process: subprocess.Popen, grace_seconds: float = 5.0
         process.kill()
 
 
-def start_stdin_reader(
-    stream,
-    keepalives: "queue.Queue[str]",
-    stop_event: threading.Event,
-) -> threading.Thread:
+def start_stdin_reader(stream, keepalives: "queue.Queue[object]", stop_event: threading.Event) -> threading.Thread:
     def read_loop() -> None:
         while not stop_event.is_set():
             line = stream.readline()
             if line == "":
+                keepalives.put(STDIN_CLOSED)
                 return
             keepalives.put(line)
 
@@ -178,7 +156,7 @@ def start_stdin_reader(
 
 def run_watchdog_loop(
     process,
-    keepalives: "queue.Queue[str]",
+    keepalives: "queue.Queue[object]",
     *,
     idle_seconds: float,
     check_interval: float,
@@ -196,7 +174,10 @@ def run_watchdog_loop(
 
         while True:
             try:
-                keepalives.get_nowait()
+                item = keepalives.get_nowait()
+                if item is STDIN_CLOSED:
+                    terminate(process, grace_seconds)
+                    return 124
                 last_seen = monotonic()
             except queue.Empty:
                 break
@@ -215,7 +196,7 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--api-key", required=True)
     parser.add_argument("--model-name", required=True)
-    parser.add_argument("--idle-seconds", type=float, default=900)
+    parser.add_argument("--idle-seconds", type=float, default=120)
     parser.add_argument("--check-interval", type=float, default=1)
     parser.add_argument("--grace-seconds", type=float, default=5)
     parser.add_argument("--cwd", type=Path, default=Path.cwd())
@@ -233,25 +214,16 @@ def main(argv: Iterable[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     args.home.mkdir(parents=True, exist_ok=True)
     write_gateway_env(
-        home=args.home,
-        host=args.host,
-        port=args.port,
-        api_key=args.api_key,
-        model_name=args.model_name,
-        cors_origins=args.cors_origins,
+        home=args.home, host=args.host, port=args.port, api_key=args.api_key,
+        model_name=args.model_name, cors_origins=args.cors_origins,
     )
     env = build_child_env(
-        base_env=os.environ,
-        home=args.home,
-        host=args.host,
-        port=args.port,
-        api_key=args.api_key,
-        model_name=args.model_name,
-        cors_origins=args.cors_origins,
+        base_env=os.environ, home=args.home, host=args.host, port=args.port,
+        api_key=args.api_key, model_name=args.model_name, cors_origins=args.cors_origins,
     )
 
     child = start_child(args.command, args.cwd, env)
-    keepalives: "queue.Queue[str]" = queue.Queue()
+    keepalives: "queue.Queue[object]" = queue.Queue()
     stop_event = threading.Event()
     start_stdin_reader(sys.stdin, keepalives, stop_event)
 
@@ -265,11 +237,8 @@ def main(argv: Iterable[str] | None = None) -> int:
 
     try:
         return run_watchdog_loop(
-            child,
-            keepalives,
-            idle_seconds=args.idle_seconds,
-            check_interval=args.check_interval,
-            grace_seconds=args.grace_seconds,
+            child, keepalives, idle_seconds=args.idle_seconds,
+            check_interval=args.check_interval, grace_seconds=args.grace_seconds,
         )
     finally:
         stop_event.set()

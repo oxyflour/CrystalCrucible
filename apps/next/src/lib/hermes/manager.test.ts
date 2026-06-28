@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { getHermesModelConfigFromEnv } from "./manager";
+import { getHermesModelConfigFromEnv, getHermesRuntimeConfig } from "./manager";
 
 describe("getHermesModelConfigFromEnv", () => {
+  it("uses a two minute idle timeout by default", () => {
+    const originalIdleSeconds = process.env.HERMES_IDLE_SECONDS;
+    delete process.env.HERMES_IDLE_SECONDS;
+
+    try {
+      expect(getHermesRuntimeConfig().idleSeconds).toBe(2 * 60);
+    } finally {
+      if (originalIdleSeconds === undefined) {
+        delete process.env.HERMES_IDLE_SECONDS;
+      } else {
+        process.env.HERMES_IDLE_SECONDS = originalIdleSeconds;
+      }
+    }
+  });
+
   it("maps DeepSeek convenience config without copying OpenAI compatibility env", () => {
     const config = getHermesModelConfigFromEnv(env({
       HERMES_MODEL: "deepseek-chat",

@@ -85,6 +85,8 @@ export function launchHermesSupervisor({
     env: {
       ...getUnmanagedProcessEnv(process.env),
       ...session.modelEnv,
+      PYTHONPATH: withPythonPath(process.env.PYTHONPATH, hermesAppDir),
+      HERMES_GIT_BASH_PATH: defaultGitBashPath(process.env.HERMES_GIT_BASH_PATH),
       HERMES_HOME: session.homeDir,
       API_SERVER_ENABLED: "true",
       API_SERVER_HOST: host,
@@ -99,6 +101,21 @@ export function launchHermesSupervisor({
   });
 
   return { child, executable, args };
+}
+
+function withPythonPath(existing: string | undefined, entry: string): string {
+  return existing ? `${entry}${pathDelimiter()}${existing}` : entry;
+}
+
+function pathDelimiter(): string {
+  return process.platform === "win32" ? ";" : ":";
+}
+
+function defaultGitBashPath(existing: string | undefined): string {
+  if (existing) {
+    return existing;
+  }
+  return process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "";
 }
 
 function renderGatewayCommand(

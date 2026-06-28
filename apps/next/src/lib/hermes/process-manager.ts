@@ -6,7 +6,9 @@ import {
   defaultPythonCommand,
 } from "./defaults";
 import { waitForChildFailure, waitForHermesHealthy } from "./gateway-health";
+import { frontendToolBroker } from "@/lib/frontend-tools/broker";
 import { normalizeModelConfig, type HermesModelConfig } from "./model-config";
+import type { HermesFrontendToolsMcpConfig } from "./mcp-config";
 import { allocatePort } from "./ports";
 import { isChildAlive } from "./process-state";
 import { slugifyUserId } from "./session-id";
@@ -41,6 +43,7 @@ export class HermesProcessManager {
   private pendingStarts = new Map<string, Promise<ManagedHermesSession>>();
   private readonly dataDir: string;
   private readonly hermesAppDir: string;
+  private readonly workspaceDir: string;
   private readonly supervisorPath: string;
   private readonly host: string;
   private readonly idleSeconds: number;
@@ -52,10 +55,12 @@ export class HermesProcessManager {
   private readonly startupTimeoutMs: number;
   private readonly healthPollMs: number;
   private readonly modelConfig: HermesModelConfig;
+  private readonly frontendTools?: Omit<HermesFrontendToolsMcpConfig, "userId" | "token">;
 
   constructor(options: HermesProcessManagerOptions) {
     this.dataDir = options.dataDir;
     this.hermesAppDir = options.hermesAppDir;
+    this.workspaceDir = options.workspaceDir ?? path.resolve(options.hermesAppDir, "../..");
     this.supervisorPath = options.supervisorPath;
     this.host = options.host ?? "127.0.0.1";
     this.idleSeconds = options.idleSeconds ?? DEFAULT_IDLE_SECONDS;
@@ -69,6 +74,7 @@ export class HermesProcessManager {
     this.startupTimeoutMs = options.startupTimeoutMs ?? 30_000;
     this.healthPollMs = options.healthPollMs ?? 500;
     this.modelConfig = normalizeModelConfig(options.modelConfig);
+    this.frontendTools = options.frontendTools;
   }
 
   async getOrCreate(userId: string): Promise<ManagedHermesSession> {
@@ -105,7 +111,13 @@ export class HermesProcessManager {
       host: this.host,
       allocatePort: this.allocatePortFn,
       modelConfig: this.modelConfig,
+      userId,
+      frontendTools: this.frontendTools,
+      workspaceDir: this.workspaceDir,
     });
+    if (provision.frontendTools) {
+      frontendToolBroker.setMcpToken(userId, provision.frontendTools.token);
+    }
 
     const launch = launchHermesSupervisor({
       hermesAppDir: this.hermesAppDir,

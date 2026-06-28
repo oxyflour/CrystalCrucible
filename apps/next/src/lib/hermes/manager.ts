@@ -4,6 +4,8 @@ import {
   type HermesModelConfig,
   type ManagedHermesSession,
 } from "./process-manager";
+import { DEFAULT_IDLE_SECONDS } from "./defaults";
+import type { HermesFrontendToolsMcpConfig } from "./mcp-config";
 
 type HermesManagerGlobal = typeof globalThis & {
   __crystalHermesManager?: HermesProcessManager;
@@ -29,6 +31,7 @@ export type PublicHermesSession = {
 export type HermesRuntimeConfig = {
   dataDir: string;
   hermesAppDir: string;
+  workspaceDir: string;
   supervisorPath: string;
   host: string;
   idleSeconds: number;
@@ -36,6 +39,7 @@ export type HermesRuntimeConfig = {
   pythonCommand?: string[];
   command?: string[];
   modelConfig?: HermesModelConfig;
+  frontendTools?: Omit<HermesFrontendToolsMcpConfig, "userId" | "token">;
 };
 
 const DEFAULT_COMMAND = [
@@ -56,6 +60,7 @@ export function getHermesManager(): HermesProcessManager {
     globalForHermes.__crystalHermesManager = new HermesProcessManager({
       dataDir: config.dataDir,
       hermesAppDir: config.hermesAppDir,
+      workspaceDir: config.workspaceDir,
       supervisorPath: config.supervisorPath,
       host: config.host,
       idleSeconds: config.idleSeconds,
@@ -63,6 +68,7 @@ export function getHermesManager(): HermesProcessManager {
       pythonCommand: config.pythonCommand,
       command: config.command,
       modelConfig: config.modelConfig,
+      frontendTools: config.frontendTools,
     });
   }
 
@@ -79,13 +85,23 @@ export function getHermesRuntimeConfig(): HermesRuntimeConfig {
   return {
     dataDir: process.env.HERMES_MANAGER_DATA_DIR ?? path.join(repoRoot, "data", "hermes-users"),
     hermesAppDir,
+    workspaceDir: repoRoot,
     supervisorPath,
     host: process.env.HERMES_API_HOST ?? "127.0.0.1",
-    idleSeconds: readPositiveInteger(process.env.HERMES_IDLE_SECONDS, 15 * 60),
+    idleSeconds: readPositiveInteger(process.env.HERMES_IDLE_SECONDS, DEFAULT_IDLE_SECONDS),
     pythonExecutable: process.env.PYTHON,
     pythonCommand: parseOptionalCommand(process.env.HERMES_SUPERVISOR_COMMAND_JSON),
     command: parseCommand(process.env.HERMES_GATEWAY_COMMAND_JSON),
     modelConfig: getHermesModelConfigFromEnv(process.env),
+    frontendTools: getFrontendToolsRuntimeConfig(),
+  };
+}
+
+function getFrontendToolsRuntimeConfig(): Omit<HermesFrontendToolsMcpConfig, "userId" | "token"> {
+  return {
+    baseUrl:
+      process.env.HERMES_FRONTEND_TOOLS_BASE_URL ??
+      `http://127.0.0.1:${process.env.PORT ?? "3000"}`,
   };
 }
 

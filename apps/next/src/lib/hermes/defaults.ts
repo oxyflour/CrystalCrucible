@@ -1,4 +1,4 @@
-export const DEFAULT_IDLE_SECONDS = 15 * 60;
+export const DEFAULT_IDLE_SECONDS = 2 * 60;
 
 export const DEFAULT_GATEWAY_COMMAND = [
   "uv",

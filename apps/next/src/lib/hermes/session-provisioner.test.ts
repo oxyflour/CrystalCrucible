@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,6 +25,9 @@ describe("provisionHermesSession", () => {
       slug: "alice",
       host: "127.0.0.1",
       allocatePort: async () => 18765,
+      frontendTools: {
+        baseUrl: "http://127.0.0.1:3000",
+      },
       modelConfig: {
         defaultModel: "deepseek-chat",
         provider: "deepseek",
@@ -33,6 +36,7 @@ describe("provisionHermesSession", () => {
           DEEPSEEK_API_KEY: "test-key",
         },
       },
+      workspaceDir: "C:\\repo\\workspace",
       gatewayAllowAllUsers: "false",
     });
 
@@ -58,6 +62,67 @@ describe("provisionHermesSession", () => {
     );
     await expect(readFile(path.join(dataDir, "alice", "config.yaml"), "utf8")).resolves.toContain(
       "default: 'deepseek-chat'",
+    );
+    await expect(readFile(path.join(dataDir, "alice", "config.yaml"), "utf8")).resolves.toContain(
+      "copilotkit_frontend:",
+    );
+    const config = await readFile(path.join(dataDir, "alice", "config.yaml"), "utf8");
+    expect(config).toContain(
+      "url: 'http://127.0.0.1:3000/api/hermes/frontend-tools/mcp/sse?userId=alice'",
+    );
+    expect(config).toContain("transport: 'sse'");
+    expect(config).toContain("Authorization: 'Bearer ");
+    expect(config).not.toContain("command:");
+    expect(config).not.toContain("args:");
+    expect(config).not.toContain("HERMES_FRONTEND_TOOLS_TOKEN");
+    await expect(readFile(path.join(dataDir, "alice", "config.yaml"), "utf8")).resolves.toContain(
+      "platform_toolsets:",
+    );
+    await expect(readFile(path.join(dataDir, "alice", "config.yaml"), "utf8")).resolves.toContain(
+      "    - 'terminal'",
+    );
+    await expect(readFile(path.join(dataDir, "alice", "config.yaml"), "utf8")).resolves.toContain(
+      "  cwd: 'C:/repo/workspace'",
+    );
+    expect(provision.frontendTools).toMatchObject({
+      baseUrl: "http://127.0.0.1:3000",
+      userId: "alice",
+    });
+    expect(provision.frontendTools?.token).toHaveLength(64);
+  });
+
+  it("reuses an existing frontend MCP token across reprovisioning", async () => {
+    const dataDir = await tempDir();
+    const configDir = path.join(dataDir, "alice");
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      path.join(configDir, "config.yaml"),
+      [
+        "mcp_servers:",
+        "  copilotkit_frontend:",
+        "    env:",
+        "      HERMES_FRONTEND_TOOLS_USER_ID: 'alice'",
+        "      HERMES_FRONTEND_TOOLS_TOKEN: 'stable-token'",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const provision = await provisionHermesSession({
+      dataDir,
+      slug: "alice",
+      host: "127.0.0.1",
+      allocatePort: async () => 18765,
+      frontendTools: {
+        baseUrl: "http://127.0.0.1:3000",
+      },
+      modelConfig: {},
+      userId: "alice",
+    });
+
+    expect(provision.frontendTools?.token).toBe("stable-token");
+    await expect(readFile(path.join(configDir, "config.yaml"), "utf8")).resolves.toContain(
+      "Authorization: 'Bearer stable-token'",
     );
   });
 });

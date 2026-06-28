@@ -143,6 +143,7 @@ describe("HermesProcessManager", () => {
     const manager = new HermesProcessManager({
       dataDir,
       hermesAppDir: "/repo/apps/hermes",
+      workspaceDir: "/repo",
       supervisorPath: "/repo/apps/hermes/supervisor.py",
       allocatePort: async () => 18770,
       spawn,
@@ -161,15 +162,13 @@ describe("HermesProcessManager", () => {
     await manager.getOrCreate("model user");
 
     const homeDir = path.join(dataDir, "model-user");
-    await expect(readFile(path.join(homeDir, "config.yaml"), "utf8")).resolves.toBe(
-      [
-        "model:",
-        "  default: 'deepseek-chat'",
-        "  provider: 'deepseek'",
-        "  base_url: 'https://api.deepseek.com'",
-        "",
-      ].join("\n"),
-    );
+    const config = await readFile(path.join(homeDir, "config.yaml"), "utf8");
+    expect(config).toContain("model:");
+    expect(config).toContain("  default: 'deepseek-chat'");
+    expect(config).toContain("  provider: 'deepseek'");
+    expect(config).toContain("  base_url: 'https://api.deepseek.com'");
+    expect(config).toContain("terminal:");
+    expect(config).toContain("  cwd: '/repo'");
     await expect(readFile(path.join(homeDir, ".env"), "utf8")).resolves.toContain(
       "DEEPSEEK_API_KEY=test-key",
     );
