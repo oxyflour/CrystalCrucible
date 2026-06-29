@@ -1,8 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2";
 import { useHermesFrontendTool } from "@/lib/frontend-tools/use-hermes-frontend-tool";
+import {
+  HERMES_ATTACHMENT_ACCEPT,
+  HERMES_ATTACHMENT_MAX_SIZE,
+} from "@/lib/hermes/attachment-config";
+import { uploadHermesAttachment } from "@/lib/hermes/attachment-upload";
 import { HERMES_USER_HEADER } from "@/lib/hermes/user";
 
 const NOTICE_TOOL_SCHEMA = {
@@ -47,6 +52,15 @@ export function HermesConsole() {
     [activeUserId],
   );
 
+  const handleAttachmentUpload = useCallback(
+    (file: File) => uploadHermesAttachment(file, { userId: activeUserId }),
+    [activeUserId],
+  );
+
+  const handleAttachmentUploadFailed = useCallback((error: { message: string }) => {
+    setFrontendNotice(error.message.trim().slice(0, 240) || "Attachment upload failed.");
+  }, []);
+
   useHermesFrontendTool<{ message?: unknown }>({
     userId: activeUserId,
     enabled: Boolean(activeUserId),
@@ -80,6 +94,13 @@ export function HermesConsole() {
           >
             <CopilotChat
               agentId="hermes"
+              attachments={{
+                enabled: true,
+                accept: HERMES_ATTACHMENT_ACCEPT,
+                maxSize: HERMES_ATTACHMENT_MAX_SIZE,
+                onUpload: handleAttachmentUpload,
+                onUploadFailed: handleAttachmentUploadFailed,
+              }}
               labels={{
                 modalHeaderTitle: "Hermes",
                 welcomeMessageText: "Connected to Hermes.",

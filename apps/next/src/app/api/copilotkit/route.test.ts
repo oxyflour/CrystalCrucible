@@ -1,7 +1,11 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { BuiltInAgent } from "@copilotkit/runtime/v2";
-import { describe, expect, it, vi } from "vitest";
-import { GET, POST } from "./[[...copilotkit]]/route";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GET, normalizeCopilotAttachmentRequest, POST } from "./[[...copilotkit]]/route";
+import { HERMES_USER_HEADER } from "@/lib/hermes/user";
 
 vi.mock("@/lib/hermes/agent", () => ({
   createHermesAgent: vi.fn(async () => {
@@ -14,6 +18,18 @@ vi.mock("@/lib/hermes/agent", () => ({
     return new BuiltInAgent({ model });
   }),
 }));
+
+const tempDirs: string[] = [];
+
+async function tempDir() {
+  const dir = await mkdtemp(path.join(tmpdir(), "copilotkit-attachments-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 describe("CopilotKit route", () => {
   it("serves the single endpoint used by the CopilotKit React client", async () => {
@@ -65,5 +81,54 @@ describe("CopilotKit route", () => {
       error: "invalid_request",
       message: "Missing request body for JSON handler",
     });
+  });
+
+  it("normalizes document attachments in single-endpoint agent runs", async () => {
+    const dataDir = await tempDir();
+    const extractedPath = path.join(dataDir, "alice", "attachments", "att-1", "extracted.txt");
+    await mkdir(path.dirname(extractedPath), { recursive: true });
+    await writeFile(extractedPath, "Extracted document text.", "utf8");
+    const imagePart = {
+      type: "image",
+      source: { type: "data", value: "base64-image", mimeType: "image/png" },
+    };
+
+    const request = new Request("http://localhost/api/copilotkit", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HERMES_USER_HEADER]: "Alice",
+      },
+      body: JSON.stringify({
+        method: "agent/run",
+        params: { agentId: "hermes" },
+        body: {
+          messages: [
+            {
+              id: "message-1",
+              role: "user",
+              content: [
+                { type: "text", text: "Read this." },
+                {
+                  type: "document",
+                  source: { type: "data", value: "ignored", mimeType: "text/plain" },
+                  metadata: { attachmentId: "att-1", filename: "notes.txt" },
+                },
+                imagePart,
+              ],
+            },
+          ],
+        },
+      }),
+    });
+
+    const normalized = await normalizeCopilotAttachmentRequest(request, { dataDir });
+    const envelope = await normalized.json();
+
+    expect(envelope.body.messages[0].content).toEqual([
+      { type: "text", text: "Read this." },
+      { type: "text", text: 'Attached file "notes.txt":\n\nExtracted document text.' },
+      imagePart,
+    ]);
   });
 });
