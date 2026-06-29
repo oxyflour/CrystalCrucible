@@ -103,8 +103,8 @@ export function HermesConsole() {
               }}
               labels={{
                 modalHeaderTitle: "Hermes",
-                welcomeMessageText: "Connected to Hermes.",
-                chatInputPlaceholder: "Message Hermes",
+                welcomeMessageText: "Hi There!",
+                chatInputPlaceholder: "Talk to Hermes",
               }}
             />
           </CopilotKit>

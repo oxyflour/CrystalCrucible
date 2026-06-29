@@ -17,6 +17,7 @@
     "@copilotkit/runtime": "1.61.1",
     "@modelcontextprotocol/sdk": "1.29.0",
     "ai": "6.0.209",
+    "lodash-es": "4.18.1",
     "next": "16.2.9",
     "openai": "^6.45.0",
     "react": "19.2.3",
