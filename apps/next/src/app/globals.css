@@ -73,3 +73,43 @@ textarea {
   top: 16px;
   z-index: 10;
 }
+
+.branch-switcher {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(100, 112, 131, 0.22);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(17, 31, 44, 0.12);
+  display: flex;
+  gap: 4px;
+  left: 16px;
+  max-width: min(520px, calc(100vw - 32px));
+  overflow-x: auto;
+  padding: 4px;
+  position: absolute;
+  top: 16px;
+  z-index: 10;
+}
+
+.branch-switcher__button {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-size: 13px;
+  line-height: 1.2;
+  min-height: 30px;
+  padding: 6px 10px;
+}
+
+.branch-switcher__button[aria-pressed="true"] {
+  background: #18202b;
+  color: #ffffff;
+}
+
+.branch-switcher__button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

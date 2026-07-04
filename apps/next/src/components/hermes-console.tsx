@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CopilotChat, CopilotKit } from "@copilotkit/react-core/v2";
+import { CopilotKit } from "@copilotkit/react-core/v2";
+import { ForkableCopilotChat } from "@/components/copilot-message-forks";
 import { useHermesFrontendTool } from "@/lib/frontend-tools/use-hermes-frontend-tool";
 import {
   HERMES_ATTACHMENT_ACCEPT,
@@ -92,7 +93,7 @@ export function HermesConsole() {
             properties={{ userId: activeUserId }}
             showDevConsole={false}
           >
-            <CopilotChat
+            <ForkableCopilotChat
               agentId="hermes"
               attachments={{
                 enabled: true,
