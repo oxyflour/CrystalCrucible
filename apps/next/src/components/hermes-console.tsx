@@ -9,6 +9,7 @@ import {
   HERMES_ATTACHMENT_MAX_SIZE,
 } from "@/lib/hermes/attachment-config";
 import { uploadHermesAttachment } from "@/lib/hermes/attachment-upload";
+import { useHermesChatSession } from "@/lib/hermes/use-hermes-chat-session";
 import { HERMES_USER_HEADER } from "@/lib/hermes/user";
 
 const NOTICE_TOOL_SCHEMA = {
@@ -46,6 +47,17 @@ export function HermesConsole() {
     }).catch(() => undefined);
   }, [activeUserId]);
 
+  const showNotice = useCallback((message: string) => {
+    setFrontendNotice(message.trim().slice(0, 240) || "Chat session sync failed.");
+  }, []);
+
+  const { chatSnapshot, isChatSnapshotLoaded, saveSnapshot } = useHermesChatSession(
+    activeUserId,
+    (error) => {
+      showNotice(error.message);
+    },
+  );
+
   const copilotHeaders = useMemo(
     () => () => ({
       [HERMES_USER_HEADER]: activeUserId,
@@ -59,8 +71,8 @@ export function HermesConsole() {
   );
 
   const handleAttachmentUploadFailed = useCallback((error: { message: string }) => {
-    setFrontendNotice(error.message.trim().slice(0, 240) || "Attachment upload failed.");
-  }, []);
+    showNotice(error.message || "Attachment upload failed.");
+  }, [showNotice]);
 
   useHermesFrontendTool<{ message?: unknown }>({
     userId: activeUserId,
@@ -85,7 +97,7 @@ export function HermesConsole() {
         </div>
       ) : null}
       <section className="chat-panel" aria-label="Hermes chat">
-        {activeUserId ? (
+        {activeUserId && isChatSnapshotLoaded && chatSnapshot ? (
           <CopilotKit
             runtimeUrl="/api/copilotkit"
             agent="hermes"
@@ -94,7 +106,10 @@ export function HermesConsole() {
             showDevConsole={false}
           >
             <ForkableCopilotChat
+              key={activeUserId}
               agentId="hermes"
+              initialSnapshot={chatSnapshot}
+              onSnapshotChange={saveSnapshot}
               attachments={{
                 enabled: true,
                 accept: HERMES_ATTACHMENT_ACCEPT,

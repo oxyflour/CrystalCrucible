@@ -123,12 +123,13 @@ async function normalizeContentParts({
 }) {
   const normalized = [];
   for (const part of parts) {
-    if (part?.type !== "document") {
-      normalized.push(part);
+    const hydratedPart = await hydratePersistedAttachmentReference({ part, dataDir, userId });
+    if (hydratedPart?.type !== "document") {
+      normalized.push(hydratedPart);
       continue;
     }
 
-    const metadata = readPartMetadata(part);
+    const metadata = readPartMetadata(hydratedPart);
     const text = metadata?.attachmentId
       ? await readExtractedText(dataDir, userId, metadata.attachmentId)
       : null;
@@ -138,6 +139,53 @@ async function normalizeContentParts({
     });
   }
   return normalized;
+}
+
+async function hydratePersistedAttachmentReference({
+  part,
+  dataDir,
+  userId,
+}: {
+  part: any;
+  dataDir: string;
+  userId: string;
+}) {
+  if (part?.source?.type !== "attachment") {
+    return part;
+  }
+
+  const metadata = readPartMetadata(part);
+  const mimeType = metadata?.originalMimeType ?? part.source.mimeType;
+  if (!metadata?.attachmentId || !metadata.filename || !mimeType) {
+    return part;
+  }
+
+  try {
+    const buffer = await readFile(
+      path.join(
+        dataDir,
+        slugifyUserId(userId),
+        "attachments",
+        metadata.attachmentId,
+        sanitizeFilename(metadata.filename),
+      ),
+    );
+    return {
+      ...part,
+      source: {
+        type: "data",
+        value: buffer.toString("base64"),
+        mimeType,
+      },
+      metadata: {
+        attachmentId: metadata.attachmentId,
+        filename: metadata.filename,
+        originalMimeType: mimeType,
+      },
+    };
+  } catch {
+    return part;
+  }
 }
 
 function formatAttachedText(filename: string | undefined, text: string | null): string {
@@ -165,15 +213,34 @@ async function readExtractedText(
   }
 }
 
-function readPartMetadata(part: any): { attachmentId?: string; filename?: string } | null {
-  const metadata = part?.metadata;
-  if (!metadata || typeof metadata !== "object") {
-    return null;
-  }
+function readPartMetadata(
+  part: any,
+): { attachmentId?: string; filename?: string; originalMimeType?: string } | null {
+  const metadata = {
+    ...(part?.source?.metadata && typeof part.source.metadata === "object"
+      ? part.source.metadata
+      : {}),
+    ...(part?.metadata && typeof part.metadata === "object" ? part.metadata : {}),
+  };
   const attachmentId =
-    typeof metadata.attachmentId === "string" ? metadata.attachmentId : undefined;
-  const filename = typeof metadata.filename === "string" ? metadata.filename : undefined;
-  return { attachmentId, filename };
+    typeof metadata.attachmentId === "string"
+      ? metadata.attachmentId
+      : typeof part?.source?.attachmentId === "string"
+        ? part.source.attachmentId
+        : undefined;
+  const filename =
+    typeof metadata.filename === "string"
+      ? metadata.filename
+      : typeof part?.source?.filename === "string"
+        ? part.source.filename
+        : undefined;
+  const originalMimeType =
+    typeof metadata.originalMimeType === "string"
+      ? metadata.originalMimeType
+      : typeof part?.source?.mimeType === "string"
+        ? part.source.mimeType
+        : undefined;
+  return { attachmentId, filename, originalMimeType };
 }
 
 function extractText(buffer: Buffer, mimeType: string): string | null {

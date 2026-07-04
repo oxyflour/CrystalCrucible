@@ -133,4 +133,50 @@ describe("normalizeCopilotRunAttachments", () => {
       imagePart,
     ]);
   });
+
+  it("hydrates persisted image attachment references before sending a run", async () => {
+    const dataDir = await tempDir();
+    const attachmentDir = path.join(dataDir, "alice", "attachments", "att-1");
+    await mkdir(attachmentDir, { recursive: true });
+    await writeFile(path.join(attachmentDir, "image.png"), "image-bytes");
+
+    const body = await normalizeCopilotRunAttachments({
+      body: {
+        messages: [
+          {
+            id: "message-1",
+            role: "user",
+            content: [
+              { type: "text", text: "Describe this." },
+              {
+                type: "image",
+                source: {
+                  type: "attachment",
+                  attachmentId: "att-1",
+                  filename: "image.png",
+                  mimeType: "image/png",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      dataDir,
+      userId: "Alice",
+    });
+
+    expect(body.messages[0].content[1]).toEqual({
+      type: "image",
+      source: {
+        type: "data",
+        value: Buffer.from("image-bytes").toString("base64"),
+        mimeType: "image/png",
+      },
+      metadata: {
+        attachmentId: "att-1",
+        filename: "image.png",
+        originalMimeType: "image/png",
+      },
+    });
+  });
 });

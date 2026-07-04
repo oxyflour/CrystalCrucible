@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import {
   CopilotChat,
-  CopilotChatAssistantMessage,
-  CopilotChatMessageView,
-  CopilotChatUserMessage,
   UseAgentUpdate,
   useAgent,
 } from "@copilotkit/react-core/v2";
-import { GitFork } from "lucide-react";
+import { ForkableChatView } from "@/components/forkable-chat-view";
+import {
+  normalizeChatSessionSnapshot,
+  withStableActiveBranchMessages,
+  type ChatSessionSnapshot,
+} from "@/lib/chat-session";
 import {
   MAIN_BRANCH_ID,
   type ChatBranch,
@@ -25,25 +27,78 @@ import {
 
 type CopilotChatProps = ComponentProps<typeof CopilotChat>;
 type CopilotChatViewProps = ComponentProps<typeof CopilotChat.View>;
-type CopilotMessageViewProps = ComponentProps<typeof CopilotChatMessageView>;
-type AssistantMessageProps = ComponentProps<typeof CopilotChatAssistantMessage>;
-type UserMessageProps = ComponentProps<typeof CopilotChatUserMessage>;
 type Agent = ReturnType<typeof useAgent>["agent"];
+type ForkableCopilotChatProps = CopilotChatProps & {
+  initialSnapshot?: ChatSessionSnapshot | null;
+  onSnapshotChange?: (snapshot: ChatSessionSnapshot) => void;
+};
 
-export function ForkableCopilotChat({ agentId = "hermes", ...props }: CopilotChatProps) {
+export function ForkableCopilotChat({
+  agentId = "hermes",
+  initialSnapshot,
+  onSnapshotChange,
+  ...props
+}: ForkableCopilotChatProps) {
   const { agent } = useAgent({
     agentId,
     updates: [UseAgentUpdate.OnRunStatusChanged],
   });
-  const [branches, setBranches] = useState<ChatBranch[]>(() => [
-    createChatBranch({
-      id: MAIN_BRANCH_ID,
-      label: makeBranchLabel(0),
-      messages: [],
-    }),
-  ]);
-  const [activeBranchId, setActiveBranchId] = useState(MAIN_BRANCH_ID);
-  const branchCounterRef = useRef(1);
+  const initialSessionRef = useRef<ChatSessionSnapshot | null>(null);
+  if (initialSessionRef.current === null) {
+    initialSessionRef.current = normalizeChatSessionSnapshot(initialSnapshot);
+  }
+  const [branches, setBranches] = useState<ChatBranch[]>(
+    () => initialSessionRef.current?.branches ?? [],
+  );
+  const [activeBranchId, setActiveBranchId] = useState(
+    () => initialSessionRef.current?.activeBranchId ?? MAIN_BRANCH_ID,
+  );
+  const branchCounterRef = useRef(initialSessionRef.current?.branchCounter ?? 1);
+  const initialActiveMessageCountRef = useRef(
+    initialSessionRef.current?.branches.find(
+      (branch) => branch.id === initialSessionRef.current?.activeBranchId,
+    )?.messages.length ?? 0,
+  );
+  const branchesRef = useRef(branches);
+  const activeBranchIdRef = useRef(activeBranchId);
+  const didLoadInitialMessagesRef = useRef(false);
+  const didObserveInitialMessagesRef = useRef(false);
+
+  branchesRef.current = branches;
+  activeBranchIdRef.current = activeBranchId;
+
+  useEffect(() => {
+    if (didLoadInitialMessagesRef.current || agent.isRunning) {
+      return;
+    }
+    const activeBranch = branchesRef.current.find((branch) => branch.id === activeBranchIdRef.current);
+    loadAgentMessages(agent, activeBranch?.messages ?? []);
+    didLoadInitialMessagesRef.current = true;
+  }, [agent]);
+
+  const emitSnapshot = useCallback(
+    (
+      nextBranches: readonly ChatBranch[],
+      nextActiveBranchId: string,
+      activeMessages: readonly ForkableMessage[],
+      isRunning: boolean,
+    ) => {
+      if (!onSnapshotChange) {
+        return;
+      }
+      const snapshot = normalizeChatSessionSnapshot({
+        version: 1,
+        activeBranchId: nextActiveBranchId,
+        branchCounter: branchCounterRef.current,
+        branches: nextBranches,
+        updatedAt: new Date().toISOString(),
+      });
+      onSnapshotChange(
+        withStableActiveBranchMessages(snapshot, nextActiveBranchId, activeMessages, isRunning),
+      );
+    },
+    [onSnapshotChange],
+  );
 
   const selectBranch = useCallback(
     (branchId: string) => {
@@ -60,10 +115,13 @@ export function ForkableCopilotChat({ agentId = "hermes", ...props }: CopilotCha
         return;
       }
       loadAgentMessages(agent, nextBranch.messages);
+      branchesRef.current = savedBranches;
+      activeBranchIdRef.current = branchId;
       setBranches(savedBranches);
       setActiveBranchId(branchId);
+      emitSnapshot(savedBranches, branchId, nextBranch.messages, false);
     },
-    [activeBranchId, agent, branches],
+    [activeBranchId, agent, branches, emitSnapshot],
   );
 
   const forkAssistant = useCallback(
@@ -82,11 +140,15 @@ export function ForkableCopilotChat({ agentId = "hermes", ...props }: CopilotCha
         messages: fork.messages,
         sourceMessageId: fork.sourceMessageId,
       });
+      const nextBranches = [...savedBranches, branch];
       loadAgentMessages(agent, branch.messages);
-      setBranches([...savedBranches, branch]);
+      branchesRef.current = nextBranches;
+      activeBranchIdRef.current = branch.id;
+      setBranches(nextBranches);
       setActiveBranchId(branch.id);
+      emitSnapshot(nextBranches, branch.id, branch.messages, false);
     },
-    [activeBranchId, agent, branches],
+    [activeBranchId, agent, branches, emitSnapshot],
   );
 
   const editUser = useCallback(
@@ -105,12 +167,35 @@ export function ForkableCopilotChat({ agentId = "hermes", ...props }: CopilotCha
         messages: fork.messages,
         sourceMessageId: fork.sourceMessageId,
       });
+      const nextBranches = [...savedBranches, branch];
       loadAgentMessages(agent, branch.messages);
-      setBranches([...savedBranches, branch]);
+      branchesRef.current = nextBranches;
+      activeBranchIdRef.current = branch.id;
+      setBranches(nextBranches);
       setActiveBranchId(branch.id);
+      emitSnapshot(nextBranches, branch.id, branch.messages, false);
       return fork.inputText;
     },
-    [activeBranchId, agent, branches],
+    [activeBranchId, agent, branches, emitSnapshot],
+  );
+
+  const observeMessages = useCallback(
+    (currentMessages: readonly ForkableMessage[], isRunning: boolean) => {
+      if (!didObserveInitialMessagesRef.current) {
+        if (initialActiveMessageCountRef.current > 0 && currentMessages.length === 0) {
+          return;
+        }
+        didObserveInitialMessagesRef.current = true;
+      }
+      const savedBranches = replaceBranchMessages(
+        branchesRef.current,
+        activeBranchIdRef.current,
+        currentMessages,
+      );
+      branchesRef.current = savedBranches;
+      emitSnapshot(savedBranches, activeBranchIdRef.current, currentMessages, isRunning);
+    },
+    [emitSnapshot],
   );
 
   const chatView = useCallback(
@@ -122,10 +207,19 @@ export function ForkableCopilotChat({ agentId = "hermes", ...props }: CopilotCha
         isBranchActionDisabled={agent.isRunning}
         onEditUser={editUser}
         onForkAssistant={forkAssistant}
+        onMessagesObserved={observeMessages}
         onSelectBranch={selectBranch}
       />
     ),
-    [activeBranchId, agent.isRunning, branches, editUser, forkAssistant, selectBranch],
+    [
+      activeBranchId,
+      agent.isRunning,
+      branches,
+      editUser,
+      forkAssistant,
+      observeMessages,
+      selectBranch,
+    ],
   );
 
   return (
@@ -135,136 +229,6 @@ export function ForkableCopilotChat({ agentId = "hermes", ...props }: CopilotCha
       threadId={getCopilotChatThreadId(activeBranchId)}
       chatView={chatView as CopilotChatProps["chatView"]}
     />
-  );
-}
-
-function ForkableChatView({
-  activeBranchId,
-  branches,
-  isBranchActionDisabled,
-  messages = [],
-  onEditUser,
-  onForkAssistant,
-  onInputChange,
-  onSelectBranch,
-  ...props
-}: CopilotChatViewProps & {
-  activeBranchId: string;
-  branches: ChatBranch[];
-  isBranchActionDisabled: boolean;
-  onEditUser: (sourceMessageId: string, messages: readonly ForkableMessage[]) => string | null;
-  onForkAssistant: (sourceMessageId: string, messages: readonly ForkableMessage[]) => void;
-  onSelectBranch: (branchId: string) => void;
-}) {
-  const currentMessagesRef = useRef<readonly ForkableMessage[]>(messages as ForkableMessage[]);
-  const isBranchActionDisabledRef = useRef(isBranchActionDisabled);
-  const onEditUserRef = useRef(onEditUser);
-  const onForkAssistantRef = useRef(onForkAssistant);
-  const onInputChangeRef = useRef(onInputChange);
-
-  currentMessagesRef.current = messages as ForkableMessage[];
-  isBranchActionDisabledRef.current = isBranchActionDisabled;
-  onEditUserRef.current = onEditUser;
-  onForkAssistantRef.current = onForkAssistant;
-  onInputChangeRef.current = onInputChange;
-
-  const assistantMessage = useCallback(
-    (messageProps: AssistantMessageProps) => (
-      <CopilotChatAssistantMessage
-        {...messageProps}
-        additionalToolbarItems={
-          <>
-            {messageProps.additionalToolbarItems}
-            <CopilotChatAssistantMessage.ToolbarButton
-              aria-label="Fork from this response"
-              disabled={isBranchActionDisabledRef.current}
-              onClick={() => {
-                onForkAssistantRef.current(messageProps.message.id, currentMessagesRef.current);
-              }}
-              title="Fork from this response"
-            >
-              <GitFork className="cpk:size-[18px]" />
-            </CopilotChatAssistantMessage.ToolbarButton>
-          </>
-        }
-      />
-    ),
-    [],
-  );
-
-  const userMessage = useCallback(
-    (messageProps: UserMessageProps) => (
-      <CopilotChatUserMessage
-        {...messageProps}
-        onEditMessage={({ message }) => {
-          const inputText = onEditUserRef.current(message.id, currentMessagesRef.current);
-          if (inputText !== null) {
-            onInputChangeRef.current?.(inputText);
-          }
-        }}
-      />
-    ),
-    [],
-  );
-
-  const messageView = useCallback(
-    (messageViewProps: CopilotMessageViewProps) => (
-      <CopilotChatMessageView
-        {...messageViewProps}
-        assistantMessage={assistantMessage as CopilotMessageViewProps["assistantMessage"]}
-        userMessage={userMessage as CopilotMessageViewProps["userMessage"]}
-      />
-    ),
-    [assistantMessage, userMessage],
-  );
-
-  return (
-    <>
-      <BranchSwitcher
-        activeBranchId={activeBranchId}
-        branches={branches}
-        disabled={isBranchActionDisabled}
-        onSelectBranch={onSelectBranch}
-      />
-      <CopilotChat.View
-        {...props}
-        messages={messages}
-        onInputChange={onInputChange}
-        messageView={messageView as CopilotChatViewProps["messageView"]}
-      />
-    </>
-  );
-}
-
-function BranchSwitcher({
-  activeBranchId,
-  branches,
-  disabled,
-  onSelectBranch,
-}: {
-  activeBranchId: string;
-  branches: ChatBranch[];
-  disabled: boolean;
-  onSelectBranch: (branchId: string) => void;
-}) {
-  if (branches.length <= 1) {
-    return null;
-  }
-  return (
-    <div className="branch-switcher" aria-label="Chat branches">
-      {branches.map((branch) => (
-        <button
-          key={branch.id}
-          aria-pressed={branch.id === activeBranchId}
-          className="branch-switcher__button"
-          disabled={disabled}
-          onClick={() => onSelectBranch(branch.id)}
-          type="button"
-        >
-          {branch.label}
-        </button>
-      ))}
-    </div>
   );
 }
 

@@ -106,14 +106,36 @@ describe("copilot fork helpers", () => {
   });
 
   it("keeps fork slot components stable across message updates", () => {
-    const source = readFileSync(
-      resolve(repoDir, "src/components/copilot-message-forks.tsx"),
-      "utf8",
-    );
+    const source = [
+      "src/components/copilot-message-forks.tsx",
+      "src/components/forkable-chat-view.tsx",
+    ]
+      .map((file) => readFileSync(resolve(repoDir, file), "utf8"))
+      .join("\n");
 
     expect(source).not.toContain("UseAgentUpdate.OnMessagesChanged");
     expect(source).toContain("currentMessagesRef.current");
     expect(source).not.toContain("[currentMessages,");
     expect(source).not.toContain(", currentMessages]");
+  });
+
+  it("keeps fork persistence in local snapshots instead of Copilot thread ids", () => {
+    const source = readFileSync(
+      resolve(repoDir, "src/components/copilot-message-forks.tsx"),
+      "utf8",
+    );
+
+    expect(source).toContain("initialSnapshot");
+    expect(source).toContain("onSnapshotChange");
+    expect(source).toContain("withStableActiveBranchMessages");
+    expect(getCopilotChatThreadId("fork-1")).toBeUndefined();
+  });
+
+  it("wires Hermes console to chat snapshot load and save", () => {
+    const source = readFileSync(resolve(repoDir, "src/components/hermes-console.tsx"), "utf8");
+
+    expect(source).toContain("useHermesChatSession");
+    expect(source).toContain("initialSnapshot={chatSnapshot}");
+    expect(source).toContain("onSnapshotChange={saveSnapshot}");
   });
 });
