@@ -131,11 +131,73 @@ describe("copilot fork helpers", () => {
     expect(getCopilotChatThreadId("fork-1")).toBeUndefined();
   });
 
-  it("wires Hermes console to chat snapshot load and save", () => {
+  it("exposes chat run state so session navigation can be disabled", () => {
+    const source = readFileSync(
+      resolve(repoDir, "src/components/copilot-message-forks.tsx"),
+      "utf8",
+    );
+
+    expect(source).toContain("onRunStateChange");
+    expect(source).toContain("onRunStateChange?.(agent.isRunning)");
+  });
+
+  it("does not persist observed messages before loading the selected session snapshot", () => {
+    const source = readFileSync(
+      resolve(repoDir, "src/components/copilot-message-forks.tsx"),
+      "utf8",
+    );
+    const loadGuardIndex = source.indexOf("if (!didLoadInitialMessagesRef.current)");
+    const observeGuardIndex = source.indexOf("if (!didObserveInitialMessagesRef.current)");
+
+    expect(loadGuardIndex).toBeGreaterThan(-1);
+    expect(loadGuardIndex).toBeLessThan(observeGuardIndex);
+  });
+
+  it("does not persist the initial observed messages after loading a session snapshot", () => {
+    const source = readFileSync(
+      resolve(repoDir, "src/components/copilot-message-forks.tsx"),
+      "utf8",
+    );
+    const observeGuardIndex = source.indexOf("if (!didObserveInitialMessagesRef.current)");
+    const markObservedIndex = source.indexOf(
+      "didObserveInitialMessagesRef.current = true;",
+      observeGuardIndex,
+    );
+    const skipInitialObservedMessagesIndex = source.indexOf("return;", markObservedIndex);
+    const persistIndex = source.indexOf(
+      "const savedBranches = replaceBranchMessages",
+      observeGuardIndex,
+    );
+
+    expect(observeGuardIndex).toBeGreaterThan(-1);
+    expect(markObservedIndex).toBeGreaterThan(observeGuardIndex);
+    expect(skipInitialObservedMessagesIndex).toBeGreaterThan(markObservedIndex);
+    expect(skipInitialObservedMessagesIndex).toBeLessThan(persistIndex);
+  });
+
+  it("retries initial snapshot loading when the agent leaves running state", () => {
+    const source = readFileSync(
+      resolve(repoDir, "src/components/copilot-message-forks.tsx"),
+      "utf8",
+    );
+    const initialLoadIndex = source.indexOf(
+      "loadAgentMessages(agent, activeBranch?.messages ?? [])",
+    );
+    const dependencyIndex = source.indexOf("}, [agent, agent.isRunning]);", initialLoadIndex);
+
+    expect(initialLoadIndex).toBeGreaterThan(-1);
+    expect(dependencyIndex).toBeGreaterThan(initialLoadIndex);
+  });
+
+  it("wires Hermes console through the workspace session shell", () => {
     const source = readFileSync(resolve(repoDir, "src/components/hermes-console.tsx"), "utf8");
 
     expect(source).toContain("useHermesChatSession");
-    expect(source).toContain("initialSnapshot={chatSnapshot}");
-    expect(source).toContain("onSnapshotChange={saveSnapshot}");
+    expect(source).toContain("<HermesChatShell");
+    expect(source).toContain("activeSessionId={chatWorkspace.activeSessionId}");
+    expect(source).toContain("initialSnapshot={activeSession.snapshot}");
+    expect(source).toContain("setIsChatRunning((current) => current === isRunning ? current : isRunning)");
+    expect(source).toContain("onSnapshotChange={handleSnapshotChange}");
+    expect(source).toContain("onRunStateChange={handleRunStateChange}");
   });
 });

@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MAIN_BRANCH_ID, normalizeChatSessionSnapshot } from "@/lib/chat-session";
+import { normalizeChatWorkspace } from "@/lib/chat-workspace";
 import {
   chatSessionFilePath,
-  readChatSessionSnapshot,
-  writeChatSessionSnapshot,
+  readChatWorkspace,
+  writeChatWorkspace,
 } from "./chat-session-store";
 
 const tempDirs: string[] = [];
@@ -22,52 +23,104 @@ afterEach(async () => {
 });
 
 describe("chat session store", () => {
-  it("returns a default snapshot when the session file is missing or invalid", async () => {
+  it("returns a default workspace when the session file is missing or invalid", async () => {
     const dataDir = await tempDir();
 
-    const missing = await readChatSessionSnapshot({ dataDir, userId: "Alice Example" });
-    expect(missing.activeBranchId).toBe(MAIN_BRANCH_ID);
-    expect(missing.branches[0].messages).toEqual([]);
+    const missing = await readChatWorkspace({ dataDir, userId: "Alice Example" });
+    expect(missing.version).toBe(2);
+    expect(missing.activeSessionId).toBe(missing.sessions[0].id);
+    expect(missing.sessions[0].snapshot.activeBranchId).toBe(MAIN_BRANCH_ID);
+    expect(missing.sessions[0].snapshot.branches[0].messages).toEqual([]);
 
     const filePath = chatSessionFilePath(dataDir, "Alice Example");
     await mkdir(path.dirname(filePath), { recursive: true });
     await writeFile(filePath, "{not json", "utf8");
 
-    const invalid = await readChatSessionSnapshot({ dataDir, userId: "Alice Example" });
-    expect(invalid.activeBranchId).toBe(MAIN_BRANCH_ID);
-    expect(invalid.branches[0].messages).toEqual([]);
+    const invalid = await readChatWorkspace({ dataDir, userId: "Alice Example" });
+    expect(invalid.version).toBe(2);
+    expect(invalid.sessions[0].title).toBe("New Session");
   });
 
-  it("writes snapshots atomically under the user's Hermes home", async () => {
+  it("migrates legacy snapshot files into a one-session workspace", async () => {
     const dataDir = await tempDir();
-    const snapshot = normalizeChatSessionSnapshot({
-      version: 1,
-      activeBranchId: MAIN_BRANCH_ID,
-      branchCounter: 1,
-      branches: [
+    const filePath = chatSessionFilePath(dataDir, "Alice Example");
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(
+      filePath,
+      JSON.stringify(
+        normalizeChatSessionSnapshot({
+          version: 1,
+          activeBranchId: MAIN_BRANCH_ID,
+          branchCounter: 1,
+          updatedAt: "2026-07-04T00:00:00.000Z",
+          branches: [
+            {
+              id: MAIN_BRANCH_ID,
+              label: "Main",
+              createdAt: 0,
+              messages: [{ id: "u1", role: "user", content: "legacy title" }],
+            },
+          ],
+        }),
+      ),
+      "utf8",
+    );
+
+    const workspace = await readChatWorkspace({ dataDir, userId: "Alice Example" });
+
+    expect(workspace.version).toBe(2);
+    expect(workspace.sessions).toHaveLength(1);
+    expect(workspace.sessions[0].title).toBe("legacy title");
+    expect(workspace.sessions[0].snapshot.branches[0].messages[0]).toMatchObject({
+      content: "legacy title",
+    });
+  });
+
+  it("writes workspaces atomically under the user's Hermes home", async () => {
+    const dataDir = await tempDir();
+    const workspace = normalizeChatWorkspace({
+      version: 2,
+      activeSessionId: "session-1",
+      sessions: [
         {
-          id: MAIN_BRANCH_ID,
-          label: "Main",
-          createdAt: 0,
-          messages: [{ id: "u1", role: "user", content: "hello" }],
+          id: "session-1",
+          title: "stale",
+          createdAt: "2026-07-04T00:00:00.000Z",
+          updatedAt: "2026-07-04T00:00:00.000Z",
+          snapshot: normalizeChatSessionSnapshot({
+            version: 1,
+            activeBranchId: MAIN_BRANCH_ID,
+            branchCounter: 1,
+            branches: [
+              {
+                id: MAIN_BRANCH_ID,
+                label: "Main",
+                createdAt: 0,
+                messages: [{ id: "u1", role: "user", content: "hello workspace" }],
+              },
+            ],
+          }),
         },
       ],
     });
 
-    const saved = await writeChatSessionSnapshot({
+    const saved = await writeChatWorkspace({
       dataDir,
       userId: "Alice Example",
-      snapshot,
-      updatedAt: "2026-07-04T00:00:00.000Z",
+      workspace,
+      updatedAt: "2026-07-04T01:00:00.000Z",
     });
 
-    expect(saved.updatedAt).toBe("2026-07-04T00:00:00.000Z");
+    expect(saved.updatedAt).toBe("2026-07-04T01:00:00.000Z");
     await expect(readFile(chatSessionFilePath(dataDir, "Alice Example"), "utf8")).resolves.toContain(
-      '"content": "hello"',
+      '"version": 2',
+    );
+    await expect(readFile(chatSessionFilePath(dataDir, "Alice Example"), "utf8")).resolves.toContain(
+      '"title": "hello workspace"',
     );
   });
 
-  it("stores attachment references without base64 and hydrates them on read", async () => {
+  it("stores attachment references without base64 and hydrates them inside workspace sessions", async () => {
     const dataDir = await tempDir();
     const attachmentDir = path.join(dataDir, "alice", "attachments", "att-1");
     await mkdir(attachmentDir, { recursive: true });
@@ -105,11 +158,24 @@ describe("chat session store", () => {
         },
       ],
     });
+    const workspace = normalizeChatWorkspace({
+      version: 2,
+      activeSessionId: "session-1",
+      sessions: [
+        {
+          id: "session-1",
+          title: "image",
+          createdAt: "2026-07-04T00:00:00.000Z",
+          updatedAt: "2026-07-04T00:00:00.000Z",
+          snapshot,
+        },
+      ],
+    });
 
-    await writeChatSessionSnapshot({
+    await writeChatWorkspace({
       dataDir,
       userId: "Alice",
-      snapshot,
+      workspace,
       updatedAt: "2026-07-04T00:00:00.000Z",
     });
 
@@ -117,8 +183,8 @@ describe("chat session store", () => {
     expect(persisted).not.toContain("base64-image");
     expect(persisted).toContain('"type": "attachment"');
 
-    const restored = await readChatSessionSnapshot({ dataDir, userId: "Alice" });
-    expect(restored.branches[0].messages[0].content[0]).toMatchObject({
+    const restored = await readChatWorkspace({ dataDir, userId: "Alice" });
+    expect(restored.sessions[0].snapshot.branches[0].messages[0].content[0]).toMatchObject({
       source: {
         type: "data",
         value: Buffer.from("image-bytes").toString("base64"),

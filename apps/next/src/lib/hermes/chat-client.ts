@@ -1,7 +1,11 @@
 import {
-  normalizeChatSessionSnapshot,
   type ChatSessionSnapshot,
 } from "@/lib/chat-session";
+import {
+  getActiveChatWorkspaceSession,
+  normalizeChatWorkspace,
+  type ChatWorkspace,
+} from "@/lib/chat-workspace";
 import { HERMES_USER_HEADER } from "./user";
 
 type ChatClientOptions = {
@@ -13,6 +17,14 @@ export async function fetchHermesChatSnapshot({
   fetch: fetchImpl = fetch,
   userId,
 }: ChatClientOptions): Promise<ChatSessionSnapshot> {
+  const workspace = await fetchHermesChatWorkspace({ fetch: fetchImpl, userId });
+  return getActiveChatWorkspaceSession(workspace).snapshot;
+}
+
+export async function fetchHermesChatWorkspace({
+  fetch: fetchImpl = fetch,
+  userId,
+}: ChatClientOptions): Promise<ChatWorkspace> {
   const response = await fetchImpl("/api/hermes/chat", {
     headers: { [HERMES_USER_HEADER]: userId },
   });
@@ -21,11 +33,7 @@ export async function fetchHermesChatSnapshot({
   }
 
   const body = await response.json();
-  return normalizeChatSessionSnapshot(
-    body && typeof body === "object" && "snapshot" in body
-      ? (body as { snapshot?: unknown }).snapshot
-      : body,
-  );
+  return normalizeChatWorkspace(readWorkspacePayload(body));
 }
 
 export async function saveHermesChatSnapshot({
@@ -35,13 +43,27 @@ export async function saveHermesChatSnapshot({
 }: ChatClientOptions & {
   snapshot: ChatSessionSnapshot;
 }): Promise<{ updatedAt: string }> {
+  return saveHermesChatWorkspace({
+    fetch: fetchImpl,
+    userId,
+    workspace: normalizeChatWorkspace(snapshot),
+  });
+}
+
+export async function saveHermesChatWorkspace({
+  fetch: fetchImpl = fetch,
+  userId,
+  workspace,
+}: ChatClientOptions & {
+  workspace: ChatWorkspace;
+}): Promise<{ updatedAt: string }> {
   const response = await fetchImpl("/api/hermes/chat", {
     method: "PUT",
     headers: {
       "content-type": "application/json",
       [HERMES_USER_HEADER]: userId,
     },
-    body: JSON.stringify({ snapshot }),
+    body: JSON.stringify({ workspace }),
   });
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, "Failed to save chat session"));
@@ -54,6 +76,19 @@ export async function saveHermesChatSnapshot({
         ? body.updatedAt
         : "",
   };
+}
+
+function readWorkspacePayload(body: unknown): unknown {
+  if (!body || typeof body !== "object") {
+    return body;
+  }
+  if ("workspace" in body) {
+    return (body as { workspace?: unknown }).workspace;
+  }
+  if ("snapshot" in body) {
+    return (body as { snapshot?: unknown }).snapshot;
+  }
+  return body;
 }
 
 async function readErrorMessage(response: Response, fallback: string): Promise<string> {

@@ -31,11 +31,13 @@ type Agent = ReturnType<typeof useAgent>["agent"];
 type ForkableCopilotChatProps = CopilotChatProps & {
   initialSnapshot?: ChatSessionSnapshot | null;
   onSnapshotChange?: (snapshot: ChatSessionSnapshot) => void;
+  onRunStateChange?: (isRunning: boolean) => void;
 };
 
 export function ForkableCopilotChat({
   agentId = "hermes",
   initialSnapshot,
+  onRunStateChange,
   onSnapshotChange,
   ...props
 }: ForkableCopilotChatProps) {
@@ -68,13 +70,17 @@ export function ForkableCopilotChat({
   activeBranchIdRef.current = activeBranchId;
 
   useEffect(() => {
+    onRunStateChange?.(agent.isRunning);
+  }, [agent.isRunning, onRunStateChange]);
+
+  useEffect(() => {
     if (didLoadInitialMessagesRef.current || agent.isRunning) {
       return;
     }
     const activeBranch = branchesRef.current.find((branch) => branch.id === activeBranchIdRef.current);
     loadAgentMessages(agent, activeBranch?.messages ?? []);
     didLoadInitialMessagesRef.current = true;
-  }, [agent]);
+  }, [agent, agent.isRunning]);
 
   const emitSnapshot = useCallback(
     (
@@ -181,11 +187,15 @@ export function ForkableCopilotChat({
 
   const observeMessages = useCallback(
     (currentMessages: readonly ForkableMessage[], isRunning: boolean) => {
+      if (!didLoadInitialMessagesRef.current) {
+        return;
+      }
       if (!didObserveInitialMessagesRef.current) {
         if (initialActiveMessageCountRef.current > 0 && currentMessages.length === 0) {
           return;
         }
         didObserveInitialMessagesRef.current = true;
+        return;
       }
       const savedBranches = replaceBranchMessages(
         branchesRef.current,

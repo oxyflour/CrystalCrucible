@@ -1,8 +1,8 @@
 import { getHermesRuntimeConfig } from "@/lib/hermes/manager";
 import { resolveHermesUserId } from "@/lib/hermes/user";
 import {
-  readChatSessionSnapshot,
-  writeChatSessionSnapshot,
+  readChatWorkspace,
+  writeChatWorkspace,
 } from "@/lib/hermes/chat-session-store";
 
 export const runtime = "nodejs";
@@ -22,25 +22,36 @@ export function PUT(request: Request) {
 }
 
 export async function handleChatGet(request: Request, options: ChatRouteOptions = {}) {
-  const snapshot = await readChatSessionSnapshot({
+  const workspace = await readChatWorkspace({
     dataDir: options.dataDir ?? getHermesRuntimeConfig().dataDir,
     userId: resolveHermesUserId({ request }),
   });
-  return Response.json({ snapshot });
+  return Response.json({ workspace });
 }
 
 export async function handleChatPut(request: Request, options: ChatRouteOptions = {}) {
   const body = await readJsonBody(request);
-  const snapshot = body && typeof body === "object" && "snapshot" in body
-    ? (body as { snapshot?: unknown }).snapshot
-    : body;
-  const saved = await writeChatSessionSnapshot({
+  const workspace = readWorkspacePayload(body);
+  const saved = await writeChatWorkspace({
     dataDir: options.dataDir ?? getHermesRuntimeConfig().dataDir,
     userId: resolveHermesUserId({ request, body }),
-    snapshot,
+    workspace,
     updatedAt: options.updatedAt,
   });
   return Response.json({ updatedAt: saved.updatedAt });
+}
+
+function readWorkspacePayload(body: unknown): unknown {
+  if (!body || typeof body !== "object") {
+    return body;
+  }
+  if ("workspace" in body) {
+    return (body as { workspace?: unknown }).workspace;
+  }
+  if ("snapshot" in body) {
+    return (body as { snapshot?: unknown }).snapshot;
+  }
+  return body;
 }
 
 async function readJsonBody(request: Request): Promise<unknown> {

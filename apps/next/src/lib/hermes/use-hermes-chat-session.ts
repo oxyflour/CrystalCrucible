@@ -2,49 +2,50 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  createDefaultChatSessionSnapshot,
-  type ChatSessionSnapshot,
-} from "@/lib/chat-session";
-import { fetchHermesChatSnapshot, saveHermesChatSnapshot } from "./chat-client";
+  createDefaultChatWorkspace,
+  normalizeChatWorkspace,
+  type ChatWorkspace,
+} from "@/lib/chat-workspace";
+import { fetchHermesChatWorkspace, saveHermesChatWorkspace } from "./chat-client";
 
 export function useHermesChatSession(
   userId: string,
   onError?: (error: Error) => void,
 ): {
-  chatSnapshot: ChatSessionSnapshot | null;
-  isChatSnapshotLoaded: boolean;
-  saveSnapshot: (snapshot: ChatSessionSnapshot) => void;
+  chatWorkspace: ChatWorkspace | null;
+  isChatWorkspaceLoaded: boolean;
+  saveWorkspace: (workspace: ChatWorkspace) => void;
 } {
-  const [chatSnapshot, setChatSnapshot] = useState<ChatSessionSnapshot | null>(null);
-  const [isChatSnapshotLoaded, setIsChatSnapshotLoaded] = useState(false);
+  const [chatWorkspace, setChatWorkspace] = useState<ChatWorkspace | null>(null);
+  const [isChatWorkspaceLoaded, setIsChatWorkspaceLoaded] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
   useEffect(() => {
     if (!userId) {
-      setChatSnapshot(null);
-      setIsChatSnapshotLoaded(false);
+      setChatWorkspace(null);
+      setIsChatWorkspaceLoaded(false);
       return;
     }
 
     let cancelled = false;
-    setIsChatSnapshotLoaded(false);
-    void fetchHermesChatSnapshot({ userId })
-      .then((snapshot) => {
+    setIsChatWorkspaceLoaded(false);
+    void fetchHermesChatWorkspace({ userId })
+      .then((workspace) => {
         if (cancelled) {
           return;
         }
-        setChatSnapshot(snapshot);
-        setIsChatSnapshotLoaded(true);
+        setChatWorkspace(workspace);
+        setIsChatWorkspaceLoaded(true);
       })
       .catch((error) => {
         if (cancelled) {
           return;
         }
         onErrorRef.current?.(toError(error, "Failed to load chat session"));
-        setChatSnapshot(createDefaultChatSessionSnapshot());
-        setIsChatSnapshotLoaded(true);
+        setChatWorkspace(createDefaultChatWorkspace());
+        setIsChatWorkspaceLoaded(true);
       });
 
     return () => {
@@ -58,16 +59,18 @@ export function useHermesChatSession(
     }
   }, []);
 
-  const saveSnapshot = useCallback(
-    (snapshot: ChatSessionSnapshot) => {
+  const saveWorkspace = useCallback(
+    (workspace: ChatWorkspace) => {
       if (!userId) {
         return;
       }
+      const normalized = normalizeChatWorkspace(workspace);
+      setChatWorkspace(normalized);
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
       }
       saveTimerRef.current = setTimeout(() => {
-        void saveHermesChatSnapshot({ userId, snapshot }).catch((error) => {
+        void saveHermesChatWorkspace({ userId, workspace: normalized }).catch((error) => {
           onErrorRef.current?.(toError(error, "Failed to save chat session"));
         });
       }, 350);
@@ -75,7 +78,7 @@ export function useHermesChatSession(
     [userId],
   );
 
-  return { chatSnapshot, isChatSnapshotLoaded, saveSnapshot };
+  return { chatWorkspace, isChatWorkspaceLoaded, saveWorkspace };
 }
 
 function toError(error: unknown, fallback: string): Error {

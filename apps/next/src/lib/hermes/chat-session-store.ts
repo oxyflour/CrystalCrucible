@@ -2,13 +2,17 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  createDefaultChatSessionSnapshot,
-  normalizeChatSessionSnapshot,
   sanitizeChatSessionSnapshotForPersistence,
   type ChatSessionBranch,
   type ChatSessionMessage,
   type ChatSessionSnapshot,
 } from "@/lib/chat-session";
+import {
+  createDefaultChatWorkspace,
+  getActiveChatWorkspaceSession,
+  normalizeChatWorkspace,
+  type ChatWorkspace,
+} from "@/lib/chat-workspace";
 import { slugifyUserId } from "./session-id";
 
 type StoreOptions = {
@@ -21,6 +25,11 @@ type WriteOptions = StoreOptions & {
   updatedAt?: string;
 };
 
+type WriteWorkspaceOptions = StoreOptions & {
+  workspace: unknown;
+  updatedAt?: string;
+};
+
 export function chatSessionFilePath(dataDir: string, userId: string): string {
   return path.join(dataDir, slugifyUserId(userId), "chat", "session.json");
 }
@@ -29,12 +38,20 @@ export async function readChatSessionSnapshot({
   dataDir,
   userId,
 }: StoreOptions): Promise<ChatSessionSnapshot> {
+  const workspace = await readChatWorkspace({ dataDir, userId });
+  return getActiveChatWorkspaceSession(workspace).snapshot;
+}
+
+export async function readChatWorkspace({
+  dataDir,
+  userId,
+}: StoreOptions): Promise<ChatWorkspace> {
   try {
     const raw = await readFile(chatSessionFilePath(dataDir, userId), "utf8");
-    const snapshot = normalizeChatSessionSnapshot(JSON.parse(raw));
-    return hydrateChatSessionSnapshot({ dataDir, userId, snapshot });
+    const workspace = normalizeChatWorkspace(JSON.parse(raw));
+    return hydrateChatWorkspace({ dataDir, userId, workspace });
   } catch {
-    return createDefaultChatSessionSnapshot();
+    return createDefaultChatWorkspace();
   }
 }
 
@@ -44,19 +61,55 @@ export async function writeChatSessionSnapshot({
   snapshot,
   updatedAt = new Date().toISOString(),
 }: WriteOptions): Promise<ChatSessionSnapshot> {
+  const saved = await writeChatWorkspace({
+    dataDir,
+    userId,
+    workspace: snapshot,
+    updatedAt,
+  });
+  return getActiveChatWorkspaceSession(saved).snapshot;
+}
+
+export async function writeChatWorkspace({
+  dataDir,
+  userId,
+  workspace,
+  updatedAt = new Date().toISOString(),
+}: WriteWorkspaceOptions): Promise<ChatWorkspace> {
   const filePath = chatSessionFilePath(dataDir, userId);
   const dir = path.dirname(filePath);
-  const snapshotWithUpdatedAt =
-    snapshot && typeof snapshot === "object" ? { ...snapshot, updatedAt } : { updatedAt };
-  const persisted = sanitizeChatSessionSnapshotForPersistence(
-    normalizeChatSessionSnapshot(snapshotWithUpdatedAt),
-  );
+  const normalized = normalizeChatWorkspace(workspace);
+  const persisted = sanitizeChatWorkspaceForPersistence({ ...normalized, updatedAt });
   const tempPath = path.join(dir, `.session-${process.pid}-${randomUUID()}.tmp`);
 
   await mkdir(dir, { recursive: true });
   await writeFile(tempPath, `${JSON.stringify(persisted, null, 2)}\n`, "utf8");
   await rename(tempPath, filePath);
   return persisted;
+}
+
+function sanitizeChatWorkspaceForPersistence(workspace: ChatWorkspace): ChatWorkspace {
+  return {
+    ...workspace,
+    sessions: workspace.sessions.map((session) => ({
+      ...session,
+      snapshot: sanitizeChatSessionSnapshotForPersistence(session.snapshot),
+    })),
+  };
+}
+
+async function hydrateChatWorkspace({
+  dataDir,
+  userId,
+  workspace,
+}: StoreOptions & { workspace: ChatWorkspace }): Promise<ChatWorkspace> {
+  const sessions = await Promise.all(
+    workspace.sessions.map(async (session) => ({
+      ...session,
+      snapshot: await hydrateChatSessionSnapshot({ dataDir, userId, snapshot: session.snapshot }),
+    })),
+  );
+  return { ...workspace, sessions };
 }
 
 async function hydrateChatSessionSnapshot({

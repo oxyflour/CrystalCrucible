@@ -3,7 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopilotKit } from "@copilotkit/react-core/v2";
 import { ForkableCopilotChat } from "@/components/copilot-message-forks";
+import { HermesChatShell } from "@/components/hermes-chat-shell";
 import { useHermesFrontendTool } from "@/lib/frontend-tools/use-hermes-frontend-tool";
+import { getActiveChatWorkspaceSession } from "@/lib/chat-workspace";
+import {
+  addChatWorkspaceSession,
+  isChatSessionSnapshotContentEqual,
+  removeChatWorkspaceSession,
+  replaceChatWorkspaceSessionSnapshot,
+  selectChatWorkspaceSession,
+} from "@/lib/chat-workspace-actions";
+import type { ChatSessionSnapshot } from "@/lib/chat-session";
 import {
   HERMES_ATTACHMENT_ACCEPT,
   HERMES_ATTACHMENT_MAX_SIZE,
@@ -26,6 +36,7 @@ const NOTICE_TOOL_SCHEMA = {
 export function HermesConsole() {
   const [activeUserId, setActiveUserId] = useState("");
   const [frontendNotice, setFrontendNotice] = useState("");
+  const [isChatRunning, setIsChatRunning] = useState(false);
 
   useEffect(() => {
     const userId = getOrCreateBrowserUserId();
@@ -51,12 +62,13 @@ export function HermesConsole() {
     setFrontendNotice(message.trim().slice(0, 240) || "Chat session sync failed.");
   }, []);
 
-  const { chatSnapshot, isChatSnapshotLoaded, saveSnapshot } = useHermesChatSession(
+  const { chatWorkspace, isChatWorkspaceLoaded, saveWorkspace } = useHermesChatSession(
     activeUserId,
     (error) => {
       showNotice(error.message);
     },
   );
+  const activeSession = chatWorkspace ? getActiveChatWorkspaceSession(chatWorkspace) : null;
 
   const copilotHeaders = useMemo(
     () => () => ({
@@ -73,6 +85,50 @@ export function HermesConsole() {
   const handleAttachmentUploadFailed = useCallback((error: { message: string }) => {
     showNotice(error.message || "Attachment upload failed.");
   }, [showNotice]);
+
+  const handleRunStateChange = useCallback((isRunning: boolean) => {
+    setIsChatRunning((current) => current === isRunning ? current : isRunning);
+  }, []);
+
+  const handleCreateSession = useCallback(() => {
+    if (!chatWorkspace || isChatRunning) {
+      return;
+    }
+    saveWorkspace(addChatWorkspaceSession(chatWorkspace));
+  }, [chatWorkspace, isChatRunning, saveWorkspace]);
+
+  const handleSelectSession = useCallback(
+    (sessionId: string) => {
+      if (!chatWorkspace || isChatRunning) {
+        return;
+      }
+      saveWorkspace(selectChatWorkspaceSession(chatWorkspace, sessionId));
+    },
+    [chatWorkspace, isChatRunning, saveWorkspace],
+  );
+
+  const handleRemoveSession = useCallback(
+    (sessionId: string) => {
+      if (!chatWorkspace || isChatRunning) {
+        return;
+      }
+      saveWorkspace(removeChatWorkspaceSession(chatWorkspace, sessionId));
+    },
+    [chatWorkspace, isChatRunning, saveWorkspace],
+  );
+
+  const handleSnapshotChange = useCallback(
+    (snapshot: ChatSessionSnapshot) => {
+      if (!chatWorkspace || !activeSession) {
+        return;
+      }
+      if (isChatSessionSnapshotContentEqual(activeSession.snapshot, snapshot)) {
+        return;
+      }
+      saveWorkspace(replaceChatWorkspaceSessionSnapshot(chatWorkspace, activeSession.id, snapshot));
+    },
+    [activeSession, chatWorkspace, saveWorkspace],
+  );
 
   useHermesFrontendTool<{ message?: unknown }>({
     userId: activeUserId,
@@ -97,33 +153,43 @@ export function HermesConsole() {
         </div>
       ) : null}
       <section className="chat-panel" aria-label="Hermes chat">
-        {activeUserId && isChatSnapshotLoaded && chatSnapshot ? (
-          <CopilotKit
-            runtimeUrl="/api/copilotkit"
-            agent="hermes"
-            headers={copilotHeaders}
-            properties={{ userId: activeUserId }}
-            showDevConsole={false}
+        {activeUserId && isChatWorkspaceLoaded && chatWorkspace && activeSession ? (
+          <HermesChatShell
+            activeSessionId={chatWorkspace.activeSessionId}
+            disabled={isChatRunning}
+            onCreateSession={handleCreateSession}
+            onRemoveSession={handleRemoveSession}
+            onSelectSession={handleSelectSession}
+            sessions={chatWorkspace.sessions}
           >
-            <ForkableCopilotChat
-              key={activeUserId}
-              agentId="hermes"
-              initialSnapshot={chatSnapshot}
-              onSnapshotChange={saveSnapshot}
-              attachments={{
-                enabled: true,
-                accept: HERMES_ATTACHMENT_ACCEPT,
-                maxSize: HERMES_ATTACHMENT_MAX_SIZE,
-                onUpload: handleAttachmentUpload,
-                onUploadFailed: handleAttachmentUploadFailed,
-              }}
-              labels={{
-                modalHeaderTitle: "Hermes",
-                welcomeMessageText: "Hi There!",
-                chatInputPlaceholder: "Talk to Hermes",
-              }}
-            />
-          </CopilotKit>
+            <CopilotKit
+              runtimeUrl="/api/copilotkit"
+              agent="hermes"
+              headers={copilotHeaders}
+              properties={{ userId: activeUserId }}
+              showDevConsole={false}
+            >
+              <ForkableCopilotChat
+                key={`${activeUserId}:${activeSession.id}`}
+                agentId="hermes"
+                initialSnapshot={activeSession.snapshot}
+                onRunStateChange={handleRunStateChange}
+                onSnapshotChange={handleSnapshotChange}
+                attachments={{
+                  enabled: true,
+                  accept: HERMES_ATTACHMENT_ACCEPT,
+                  maxSize: HERMES_ATTACHMENT_MAX_SIZE,
+                  onUpload: handleAttachmentUpload,
+                  onUploadFailed: handleAttachmentUploadFailed,
+                }}
+                labels={{
+                  modalHeaderTitle: "Hermes",
+                  welcomeMessageText: "Hi There!",
+                  chatInputPlaceholder: "Talk to Hermes",
+                }}
+              />
+            </CopilotKit>
+          </HermesChatShell>
         ) : (
           <div className="empty-chat">Starting session</div>
         )}
