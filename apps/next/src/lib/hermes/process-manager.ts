@@ -27,6 +27,7 @@ import type {
   HermesProcessManagerOptions,
   ManagedHermesSession,
 } from "./process-manager-types";
+import { normalizeVisionConfig, type HermesVisionConfig } from "./vision-config";
 
 export type { HermesProcessManagerOptions, ManagedHermesSession } from "./process-manager-types";
 export type { HermesModelConfig } from "./model-config";
@@ -55,6 +56,7 @@ export class HermesProcessManager {
   private readonly startupTimeoutMs: number;
   private readonly healthPollMs: number;
   private readonly modelConfig: HermesModelConfig;
+  private readonly visionConfig: HermesVisionConfig;
   private readonly frontendTools?: Omit<HermesFrontendToolsMcpConfig, "userId" | "token">;
 
   constructor(options: HermesProcessManagerOptions) {
@@ -74,6 +76,7 @@ export class HermesProcessManager {
     this.startupTimeoutMs = options.startupTimeoutMs ?? 30_000;
     this.healthPollMs = options.healthPollMs ?? 500;
     this.modelConfig = normalizeModelConfig(options.modelConfig);
+    this.visionConfig = normalizeVisionConfig(options.visionConfig);
     this.frontendTools = options.frontendTools;
   }
 
@@ -111,6 +114,7 @@ export class HermesProcessManager {
       host: this.host,
       allocatePort: this.allocatePortFn,
       modelConfig: this.modelConfig,
+      visionConfig: this.visionConfig,
       userId,
       frontendTools: this.frontendTools,
       workspaceDir: this.workspaceDir,
@@ -132,7 +136,10 @@ export class HermesProcessManager {
         port: provision.port,
         apiKey: provision.apiKey,
         modelName: provision.modelName,
-        modelEnv: this.modelConfig.env,
+        modelEnv: {
+          ...this.modelConfig.env,
+          ...this.visionConfig.env,
+        },
         provider: this.modelConfig.provider,
       },
     });

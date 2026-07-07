@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getHermesModelConfigFromEnv, getHermesRuntimeConfig } from "./manager";
+import {
+  getHermesModelConfigFromEnv,
+  getHermesRuntimeConfig,
+  getHermesVisionConfigFromEnv,
+} from "./manager";
 
 describe("getHermesModelConfigFromEnv", () => {
   it("uses a two minute idle timeout by default", () => {
@@ -77,6 +81,25 @@ describe("getHermesModelConfigFromEnv", () => {
       OPENAI_API_KEY: "model-key",
     });
     expect(config.env).not.toHaveProperty("OPENAI_API_BASE");
+  });
+
+  it("reads independent HERMES_VLM settings from the manager env", () => {
+    const config = getHermesVisionConfigFromEnv(env({
+      HERMES_VLM_PROVIDER: "openrouter",
+      HERMES_VLM_MODEL: "openai/gpt-4.1-mini",
+      HERMES_VLM_BASE_URL: "https://openrouter.ai/api/v1",
+      HERMES_VLM_API_KEY: "vision-key",
+    }));
+
+    expect(config).toEqual({
+      provider: "openrouter",
+      model: "openai/gpt-4.1-mini",
+      baseUrl: "https://openrouter.ai/api/v1",
+      env: {
+        OPENROUTER_API_KEY: "vision-key",
+        OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1",
+      },
+    });
   });
 });
 

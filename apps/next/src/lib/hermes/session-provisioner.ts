@@ -11,6 +11,7 @@ import {
 } from "./mcp-config";
 import { writeHermesEnvFile } from "./process-env";
 import { getSessionLogPaths, type HermesSessionLogPaths } from "./session-logs";
+import { normalizeVisionConfig, writeHermesVisionConfig, type HermesVisionConfig } from "./vision-config";
 
 export type HermesSessionProvision = {
   homeDir: string;
@@ -29,6 +30,7 @@ export async function provisionHermesSession({
   host,
   allocatePort,
   modelConfig,
+  visionConfig,
   userId = slug,
   frontendTools,
   workspaceDir = process.cwd(),
@@ -39,6 +41,7 @@ export async function provisionHermesSession({
   host: string;
   allocatePort: () => Promise<number>;
   modelConfig: HermesModelConfig;
+  visionConfig?: HermesVisionConfig;
   userId?: string;
   frontendTools?: Omit<HermesFrontendToolsMcpConfig, "userId" | "token">;
   workspaceDir?: string;
@@ -62,6 +65,7 @@ export async function provisionHermesSession({
       }
     : undefined;
   const gitBashPath = defaultGitBashPath(process.env.HERMES_GIT_BASH_PATH);
+  const normalizedVisionConfig = normalizeVisionConfig(visionConfig);
   const envValues = {
     API_SERVER_ENABLED: "true",
     API_SERVER_HOST: host,
@@ -71,10 +75,12 @@ export async function provisionHermesSession({
     GATEWAY_ALLOW_ALL_USERS: gatewayAllowAllUsers,
     ...(gitBashPath ? { HERMES_GIT_BASH_PATH: gitBashPath } : {}),
     ...modelConfig.env,
+    ...normalizedVisionConfig.env,
   };
 
   await writeHermesEnvFile(path.join(homeDir, ".env"), envValues);
   await writeHermesModelConfig(configPath, modelConfig);
+  await writeHermesVisionConfig(configPath, normalizedVisionConfig);
   await writeHermesTerminalConfig(configPath, { cwd: workspaceDir });
   await writeHermesApiServerToolsetsConfig(
     configPath,

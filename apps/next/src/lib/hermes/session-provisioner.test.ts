@@ -125,4 +125,36 @@ describe("provisionHermesSession", () => {
       "Authorization: 'Bearer stable-token'",
     );
   });
+
+  it("writes auxiliary vision config and mapped VLM env values into the session home", async () => {
+    const dataDir = await tempDir();
+
+    await provisionHermesSession({
+      dataDir,
+      slug: "vision-user",
+      host: "127.0.0.1",
+      allocatePort: async () => 18766,
+      modelConfig: {},
+      visionConfig: {
+        provider: "openrouter",
+        model: "openai/gpt-4.1-mini",
+        baseUrl: "https://openrouter.ai/api/v1",
+        env: {
+          OPENROUTER_API_KEY: "vision-key",
+          OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1",
+        },
+      },
+    });
+
+    const config = await readFile(path.join(dataDir, "vision-user", "config.yaml"), "utf8");
+    expect(config).toContain("auxiliary:");
+    expect(config).toContain("  vision:");
+    expect(config).toContain("    provider: 'openrouter'");
+    expect(config).toContain("    model: 'openai/gpt-4.1-mini'");
+    expect(config).toContain("    base_url: 'https://openrouter.ai/api/v1'");
+
+    const envFile = await readFile(path.join(dataDir, "vision-user", ".env"), "utf8");
+    expect(envFile).toContain("OPENROUTER_API_KEY=vision-key");
+    expect(envFile).toContain("OPENROUTER_BASE_URL=https://openrouter.ai/api/v1");
+  });
 });

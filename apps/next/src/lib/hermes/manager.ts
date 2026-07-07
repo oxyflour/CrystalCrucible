@@ -6,6 +6,7 @@ import {
 } from "./process-manager";
 import { DEFAULT_IDLE_SECONDS } from "./defaults";
 import type { HermesFrontendToolsMcpConfig } from "./mcp-config";
+import { normalizeVisionConfig, type HermesVisionConfig } from "./vision-config";
 
 type HermesManagerGlobal = typeof globalThis & {
   __crystalHermesManager?: HermesProcessManager;
@@ -39,6 +40,7 @@ export type HermesRuntimeConfig = {
   pythonCommand?: string[];
   command?: string[];
   modelConfig?: HermesModelConfig;
+  visionConfig?: HermesVisionConfig;
   frontendTools?: Omit<HermesFrontendToolsMcpConfig, "userId" | "token">;
 };
 
@@ -68,6 +70,7 @@ export function getHermesManager(): HermesProcessManager {
       pythonCommand: config.pythonCommand,
       command: config.command,
       modelConfig: config.modelConfig,
+      visionConfig: config.visionConfig,
       frontendTools: config.frontendTools,
     });
   }
@@ -93,6 +96,7 @@ export function getHermesRuntimeConfig(): HermesRuntimeConfig {
     pythonCommand: parseOptionalCommand(process.env.HERMES_SUPERVISOR_COMMAND_JSON),
     command: parseCommand(process.env.HERMES_GATEWAY_COMMAND_JSON),
     modelConfig: getHermesModelConfigFromEnv(process.env),
+    visionConfig: getHermesVisionConfigFromEnv(process.env),
     frontendTools: getFrontendToolsRuntimeConfig(),
   };
 }
@@ -121,6 +125,15 @@ export function getHermesModelConfigFromEnv(env: NodeJS.ProcessEnv): HermesModel
     baseUrl,
     env: providerEnv,
   };
+}
+
+export function getHermesVisionConfigFromEnv(env: NodeJS.ProcessEnv): HermesVisionConfig {
+  return normalizeVisionConfig({
+    provider: env.HERMES_VLM_PROVIDER,
+    model: env.HERMES_VLM_MODEL,
+    baseUrl: env.HERMES_VLM_BASE_URL,
+    apiKey: env.HERMES_VLM_API_KEY,
+  });
 }
 
 export function toPublicSession(

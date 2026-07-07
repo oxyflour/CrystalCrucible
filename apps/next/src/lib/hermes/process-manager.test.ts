@@ -235,6 +235,76 @@ describe("HermesProcessManager", () => {
     }
   });
 
+  it("does not leak raw HERMES_VLM manager env vars into the child process", async () => {
+    const dataDir = await tempDir();
+    const child = createFakeChild(1242);
+    const spawn = vi.fn<SpawnLike>(() => child);
+    const originalVisionProvider = process.env.HERMES_VLM_PROVIDER;
+    const originalVisionModel = process.env.HERMES_VLM_MODEL;
+    const originalVisionBaseUrl = process.env.HERMES_VLM_BASE_URL;
+    const originalVisionApiKey = process.env.HERMES_VLM_API_KEY;
+    process.env.HERMES_VLM_PROVIDER = "openrouter";
+    process.env.HERMES_VLM_MODEL = "openai/gpt-4.1-mini";
+    process.env.HERMES_VLM_BASE_URL = "https://openrouter.ai/api/v1";
+    process.env.HERMES_VLM_API_KEY = "stale-vision-key";
+
+    try {
+      const manager = new HermesProcessManager({
+        dataDir,
+        hermesAppDir: "/repo/apps/hermes",
+        supervisorPath: "/repo/apps/hermes/supervisor.py",
+        allocatePort: async () => 18772,
+        spawn,
+        fetch: async () => new Response("{}", { status: 200 }),
+        visionConfig: {
+          provider: "openrouter",
+          model: "openai/gpt-4.1-mini",
+          baseUrl: "https://openrouter.ai/api/v1",
+          env: {
+            OPENROUTER_API_KEY: "vision-key",
+            OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1",
+          },
+        },
+      });
+
+      await manager.getOrCreate("vision child env");
+
+      const config = await readFile(path.join(dataDir, "vision-child-env", "config.yaml"), "utf8");
+      expect(config).toContain("auxiliary:");
+      expect(config).toContain("  vision:");
+      expect(spawn.mock.calls[0][2].env).toMatchObject({
+        OPENROUTER_API_KEY: "vision-key",
+        OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1",
+      });
+      expect(spawn.mock.calls[0][2].env).not.toHaveProperty("HERMES_VLM_PROVIDER");
+      expect(spawn.mock.calls[0][2].env).not.toHaveProperty("HERMES_VLM_MODEL");
+      expect(spawn.mock.calls[0][2].env).not.toHaveProperty("HERMES_VLM_BASE_URL");
+      expect(spawn.mock.calls[0][2].env).not.toHaveProperty("HERMES_VLM_API_KEY");
+      child.emit("exit", 0, null);
+    } finally {
+      if (originalVisionProvider === undefined) {
+        delete process.env.HERMES_VLM_PROVIDER;
+      } else {
+        process.env.HERMES_VLM_PROVIDER = originalVisionProvider;
+      }
+      if (originalVisionModel === undefined) {
+        delete process.env.HERMES_VLM_MODEL;
+      } else {
+        process.env.HERMES_VLM_MODEL = originalVisionModel;
+      }
+      if (originalVisionBaseUrl === undefined) {
+        delete process.env.HERMES_VLM_BASE_URL;
+      } else {
+        process.env.HERMES_VLM_BASE_URL = originalVisionBaseUrl;
+      }
+      if (originalVisionApiKey === undefined) {
+        delete process.env.HERMES_VLM_API_KEY;
+      } else {
+        process.env.HERMES_VLM_API_KEY = originalVisionApiKey;
+      }
+    }
+  });
+
   it("removes stale managed provider env from existing user homes", async () => {
     const dir = await tempDir();
     const envPath = path.join(dir, ".env");

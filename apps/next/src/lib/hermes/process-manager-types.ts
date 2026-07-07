@@ -2,6 +2,7 @@ import type { HermesModelConfig } from "./model-config";
 import type { HermesFrontendToolsMcpConfig } from "./mcp-config";
 import type { HermesSessionLogPaths } from "./session-logs";
 import type { HermesChildProcess, SpawnLike } from "./supervisor-launcher";
+import type { HermesVisionConfig } from "./vision-config";
 
 export type ManagedHermesSession = {
   userId: string;
@@ -33,5 +34,6 @@ export type HermesProcessManagerOptions = {
   startupTimeoutMs?: number;
   healthPollMs?: number;
   modelConfig?: HermesModelConfig;
+  visionConfig?: HermesVisionConfig;
   frontendTools?: Omit<HermesFrontendToolsMcpConfig, "userId" | "token">;
 };
