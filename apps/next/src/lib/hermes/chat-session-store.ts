@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   sanitizeChatSessionSnapshotForPersistence,
@@ -13,6 +13,12 @@ import {
   normalizeChatWorkspace,
   type ChatWorkspace,
 } from "@/lib/chat-workspace";
+import {
+  readHermesAttachmentBuffer,
+  safeHermesAttachmentFilename,
+} from "./attachment-storage";
+import { getHermesSessionDir } from "./session-paths";
+import { syncSessionsForUser } from "./session-registry";
 import { slugifyUserId } from "./session-id";
 
 type StoreOptions = {
@@ -46,12 +52,40 @@ export async function readChatWorkspace({
   dataDir,
   userId,
 }: StoreOptions): Promise<ChatWorkspace> {
+  const filePath = chatSessionFilePath(dataDir, userId);
   try {
-    const raw = await readFile(chatSessionFilePath(dataDir, userId), "utf8");
-    const workspace = normalizeChatWorkspace(JSON.parse(raw));
+    const raw = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    const workspace = normalizeChatWorkspace(parsed);
+    await syncSessionsForUser({
+      dataDir,
+      userId,
+      sessionIds: workspace.sessions.map((session) => session.id),
+    });
+    if (!isPersistedWorkspace(parsed)) {
+      await persistChatWorkspace({
+        dataDir,
+        userId,
+        workspace,
+        updatedAt: workspace.updatedAt,
+      });
+    }
     return hydrateChatWorkspace({ dataDir, userId, workspace });
   } catch {
-    return createDefaultChatWorkspace();
+    const workspace = createDefaultChatWorkspace();
+    await persistChatWorkspace({
+      dataDir,
+      userId,
+      workspace,
+      updatedAt: workspace.updatedAt,
+    });
+    await syncSessionsForUser({
+      dataDir,
+      userId,
+      sessionIds: workspace.sessions.map((session) => session.id),
+      updatedAt: workspace.updatedAt,
+    });
+    return workspace;
   }
 }
 
@@ -76,15 +110,20 @@ export async function writeChatWorkspace({
   workspace,
   updatedAt = new Date().toISOString(),
 }: WriteWorkspaceOptions): Promise<ChatWorkspace> {
-  const filePath = chatSessionFilePath(dataDir, userId);
-  const dir = path.dirname(filePath);
   const normalized = normalizeChatWorkspace(workspace);
-  const persisted = sanitizeChatWorkspaceForPersistence({ ...normalized, updatedAt });
-  const tempPath = path.join(dir, `.session-${process.pid}-${randomUUID()}.tmp`);
-
-  await mkdir(dir, { recursive: true });
-  await writeFile(tempPath, `${JSON.stringify(persisted, null, 2)}\n`, "utf8");
-  await rename(tempPath, filePath);
+  const persisted = await persistChatWorkspace({
+    dataDir,
+    userId,
+    workspace: normalized,
+    updatedAt,
+  });
+  const removedSessionIds = await syncSessionsForUser({
+    dataDir,
+    userId,
+    sessionIds: persisted.sessions.map((session) => session.id),
+    updatedAt: persisted.updatedAt,
+  });
+  await Promise.all(removedSessionIds.map((sessionId) => removeSessionData(dataDir, userId, sessionId)));
   return persisted;
 }
 
@@ -106,7 +145,12 @@ async function hydrateChatWorkspace({
   const sessions = await Promise.all(
     workspace.sessions.map(async (session) => ({
       ...session,
-      snapshot: await hydrateChatSessionSnapshot({ dataDir, userId, snapshot: session.snapshot }),
+      snapshot: await hydrateChatSessionSnapshot({
+        dataDir,
+        userId,
+        sessionId: session.id,
+        snapshot: session.snapshot,
+      }),
     })),
   );
   return { ...workspace, sessions };
@@ -115,13 +159,14 @@ async function hydrateChatWorkspace({
 async function hydrateChatSessionSnapshot({
   dataDir,
   userId,
+  sessionId,
   snapshot,
-}: StoreOptions & { snapshot: ChatSessionSnapshot }): Promise<ChatSessionSnapshot> {
+}: StoreOptions & { sessionId: string; snapshot: ChatSessionSnapshot }): Promise<ChatSessionSnapshot> {
   const branches = await Promise.all(
     snapshot.branches.map(async (branch): Promise<ChatSessionBranch> => ({
       ...branch,
       messages: await Promise.all(
-        branch.messages.map((message) => hydrateMessage({ dataDir, userId, message })),
+        branch.messages.map((message) => hydrateMessage({ dataDir, userId, sessionId, message })),
       ),
     })),
   );
@@ -131,15 +176,16 @@ async function hydrateChatSessionSnapshot({
 async function hydrateMessage({
   dataDir,
   userId,
+  sessionId,
   message,
-}: StoreOptions & { message: ChatSessionMessage }): Promise<ChatSessionMessage> {
+}: StoreOptions & { sessionId: string; message: ChatSessionMessage }): Promise<ChatSessionMessage> {
   if (!Array.isArray(message.content)) {
     return structuredClone(message);
   }
   return {
     ...structuredClone(message),
     content: await Promise.all(
-      message.content.map((part) => hydrateAttachmentPart({ dataDir, userId, part })),
+      message.content.map((part) => hydrateAttachmentPart({ dataDir, userId, sessionId, part })),
     ),
   };
 }
@@ -147,8 +193,9 @@ async function hydrateMessage({
 async function hydrateAttachmentPart({
   dataDir,
   userId,
+  sessionId,
   part,
-}: StoreOptions & { part: unknown }): Promise<unknown> {
+}: StoreOptions & { sessionId: string; part: unknown }): Promise<unknown> {
   if (!isRecord(part) || !isRecord(part.source) || part.source.type !== "attachment") {
     return structuredClone(part);
   }
@@ -166,9 +213,13 @@ async function hydrateAttachmentPart({
   }
 
   try {
-    const buffer = await readFile(
-      path.join(dataDir, slugifyUserId(userId), "attachments", attachmentId, safeFilename(filename)),
-    );
+    const buffer = await readHermesAttachmentBuffer({
+      dataDir,
+      userId,
+      sessionId,
+      attachmentId,
+      filename,
+    });
     return {
       ...structuredClone(part),
       source: {
@@ -189,7 +240,32 @@ async function hydrateAttachmentPart({
 }
 
 function safeFilename(filename: string): string {
-  return path.basename(filename.replaceAll("\\", "/"));
+  return safeHermesAttachmentFilename(filename);
+}
+
+async function persistChatWorkspace({
+  dataDir,
+  userId,
+  workspace,
+  updatedAt,
+}: StoreOptions & { workspace: ChatWorkspace; updatedAt: string }): Promise<ChatWorkspace> {
+  const filePath = chatSessionFilePath(dataDir, userId);
+  const dir = path.dirname(filePath);
+  const persisted = sanitizeChatWorkspaceForPersistence({ ...workspace, updatedAt });
+  const tempPath = path.join(dir, `.session-${process.pid}-${randomUUID()}.tmp`);
+
+  await mkdir(dir, { recursive: true });
+  await writeFile(tempPath, `${JSON.stringify(persisted, null, 2)}\n`, "utf8");
+  await rename(tempPath, filePath);
+  return persisted;
+}
+
+function isPersistedWorkspace(value: unknown): value is ChatWorkspace {
+  return isRecord(value) && value.version === 2;
+}
+
+async function removeSessionData(dataDir: string, userId: string, sessionId: string): Promise<void> {
+  await rm(getHermesSessionDir(dataDir, userId, sessionId), { recursive: true, force: true });
 }
 
 function readString(value: unknown): string | undefined {

@@ -1,4 +1,4 @@
-import { HERMES_USER_HEADER } from "./user";
+import { HERMES_SESSION_HEADER } from "./user";
 
 export type HermesAttachmentUploadResult = {
   type: "data";
@@ -9,12 +9,12 @@ export type HermesAttachmentUploadResult = {
 
 type UploadOptions = {
   fetch?: typeof fetch;
-  userId: string;
+  sessionId: string;
 };
 
 export async function uploadHermesAttachment(
   file: File,
-  { fetch: fetchImpl = fetch, userId }: UploadOptions,
+  { fetch: fetchImpl = fetch, sessionId }: UploadOptions,
 ): Promise<HermesAttachmentUploadResult> {
   const form = new FormData();
   form.set("file", file);
@@ -22,7 +22,7 @@ export async function uploadHermesAttachment(
   const response = await fetchImpl("/api/hermes/attachments", {
     method: "POST",
     headers: {
-      [HERMES_USER_HEADER]: userId,
+      [HERMES_SESSION_HEADER]: sessionId,
     },
     body: form,
   });

@@ -2,16 +2,20 @@ import { CopilotRuntime, createCopilotRuntimeHandler } from "@copilotkit/runtime
 import { normalizeCopilotRunAttachments } from "@/lib/hermes/attachments";
 import { createHermesAgent } from "@/lib/hermes/agent";
 import { getHermesRuntimeConfig } from "@/lib/hermes/manager";
-import { resolveHermesUserId } from "@/lib/hermes/user";
+import {
+  HermesSessionContextError,
+  requireHermesSessionContext,
+} from "@/lib/hermes/session-context";
+import { resolveHermesSessionId } from "@/lib/hermes/user";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const copilotRuntime = new CopilotRuntime({
   agents: async ({ request }) => {
-    const userId = resolveHermesUserId({ request });
+    const sessionId = resolveHermesSessionId({ request });
     return {
-      hermes: await createHermesAgent(userId),
+      hermes: await createHermesAgent(sessionId),
     };
   },
 });
@@ -29,6 +33,19 @@ const singleRouteHandler = createCopilotRuntimeHandler({
 
 async function handler(request: Request): Promise<Response> {
   const pathname = new URL(request.url).pathname.replace(/\/$/, "");
+  if (request.method.toUpperCase() !== "OPTIONS") {
+    try {
+      await requireHermesSessionContext({
+        dataDir: getHermesRuntimeConfig().dataDir,
+        request,
+      });
+    } catch (error) {
+      if (error instanceof HermesSessionContextError) {
+        return Response.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
+    }
+  }
   const normalizedRequest = await normalizeCopilotAttachmentRequest(request);
   if (pathname === "/api/copilotkit" && request.method.toUpperCase() === "POST") {
     return singleRouteHandler(normalizedRequest);
@@ -56,10 +73,16 @@ export async function normalizeCopilotAttachmentRequest(
     if (!envelope || envelope.method !== "agent/run") {
       return request;
     }
+    const { sessionId, userId } = await requireHermesSessionContext({
+      dataDir,
+      request,
+      body: envelope.body,
+    });
     const body = await normalizeCopilotRunAttachments({
       body: envelope.body,
       dataDir,
-      userId: resolveHermesUserId({ request, body: envelope.body }),
+      sessionId,
+      userId,
     });
     return withJsonBody(request, { ...envelope, body });
   }
@@ -69,12 +92,18 @@ export async function normalizeCopilotAttachmentRequest(
     if (!body) {
       return request;
     }
+    const { sessionId, userId } = await requireHermesSessionContext({
+      dataDir,
+      request,
+      body,
+    });
     return withJsonBody(
       request,
       await normalizeCopilotRunAttachments({
         body,
         dataDir,
-        userId: resolveHermesUserId({ request, body }),
+        sessionId,
+        userId,
       }),
     );
   }

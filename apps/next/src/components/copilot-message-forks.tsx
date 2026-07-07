@@ -30,8 +30,9 @@ type CopilotChatViewProps = ComponentProps<typeof CopilotChat.View>;
 type Agent = ReturnType<typeof useAgent>["agent"];
 type ForkableCopilotChatProps = CopilotChatProps & {
   initialSnapshot?: ChatSessionSnapshot | null;
-  onSnapshotChange?: (snapshot: ChatSessionSnapshot) => void;
-  onRunStateChange?: (isRunning: boolean) => void;
+  onSnapshotChange?: (sessionId: string, snapshot: ChatSessionSnapshot) => void;
+  onRunStateChange?: (sessionId: string, isRunning: boolean) => void;
+  sessionId: string;
 };
 
 export function ForkableCopilotChat({
@@ -39,6 +40,7 @@ export function ForkableCopilotChat({
   initialSnapshot,
   onRunStateChange,
   onSnapshotChange,
+  sessionId,
   ...props
 }: ForkableCopilotChatProps) {
   const { agent } = useAgent({
@@ -70,8 +72,8 @@ export function ForkableCopilotChat({
   activeBranchIdRef.current = activeBranchId;
 
   useEffect(() => {
-    onRunStateChange?.(agent.isRunning);
-  }, [agent.isRunning, onRunStateChange]);
+    onRunStateChange?.(sessionId, agent.isRunning);
+  }, [agent.isRunning, onRunStateChange, sessionId]);
 
   useEffect(() => {
     if (didLoadInitialMessagesRef.current || agent.isRunning) {
@@ -99,11 +101,14 @@ export function ForkableCopilotChat({
         branches: nextBranches,
         updatedAt: new Date().toISOString(),
       });
-      onSnapshotChange(
-        withStableActiveBranchMessages(snapshot, nextActiveBranchId, activeMessages, isRunning),
-      );
+      onSnapshotChange(sessionId, withStableActiveBranchMessages(
+        snapshot,
+        nextActiveBranchId,
+        activeMessages,
+        isRunning,
+      ));
     },
-    [onSnapshotChange],
+    [onSnapshotChange, sessionId],
   );
 
   const selectBranch = useCallback(

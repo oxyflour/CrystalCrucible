@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import argparse
 import os
-import queue
-import signal
-import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Iterable
+
+try:
+    from cc_supervisor import run_supervisor
+except ImportError:
+    repo_supervisor_src = Path(__file__).resolve().parents[2] / "packages" / "supervisor" / "src"
+    if str(repo_supervisor_src) not in sys.path:
+        sys.path.insert(0, str(repo_supervisor_src))
+    sys.modules.pop("cc_supervisor", None)
+    from cc_supervisor import run_supervisor
 
 
 DEFAULT_COMMAND = ["uv", "run", "hermes", "gateway", "run", "--replace", "--force", "--accept-hooks"]
-
-STDIN_CLOSED = object()
 
 
 def upsert_env_file(path: Path, values: dict[str, str]) -> None:
@@ -89,106 +91,6 @@ def write_gateway_env(
     upsert_env_file(home / ".env", values)
 
 
-def start_child(command: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Popen:
-    kwargs: dict[str, object] = {
-        "cwd": str(cwd),
-        "env": env,
-        "stdin": subprocess.DEVNULL,
-    }
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        kwargs["start_new_session"] = True
-    return subprocess.Popen(command, **kwargs)
-
-
-def terminate_process_tree(process: subprocess.Popen, grace_seconds: float = 5.0) -> None:
-    if process.poll() is not None:
-        return
-
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/pid", str(process.pid), "/t", "/f"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        try:
-            process.wait(timeout=grace_seconds)
-        except subprocess.TimeoutExpired:
-            pass
-        return
-
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    except Exception:
-        process.terminate()
-
-    try:
-        process.wait(timeout=grace_seconds)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-    except ProcessLookupError:
-        return
-    except Exception:
-        process.kill()
-
-
-def start_stdin_reader(stream, keepalives: "queue.Queue[object]", stop_event: threading.Event) -> threading.Thread:
-    def read_loop() -> None:
-        while not stop_event.is_set():
-            line = stream.readline()
-            if line == "":
-                keepalives.put(STDIN_CLOSED)
-                return
-            keepalives.put(line)
-
-    thread = threading.Thread(target=read_loop, name="stdin-keepalive-reader", daemon=True)
-    thread.start()
-    return thread
-
-
-def run_watchdog_loop(
-    process,
-    keepalives: "queue.Queue[object]",
-    *,
-    idle_seconds: float,
-    check_interval: float,
-    monotonic: Callable[[], float] = time.monotonic,
-    sleep: Callable[[float], None] = time.sleep,
-    terminate: Callable[[object, float], None] = terminate_process_tree,
-    grace_seconds: float = 5.0,
-) -> int:
-    last_seen = monotonic()
-
-    while True:
-        return_code = process.poll()
-        if return_code is not None:
-            return int(return_code)
-
-        while True:
-            try:
-                item = keepalives.get_nowait()
-                if item is STDIN_CLOSED:
-                    terminate(process, grace_seconds)
-                    return 124
-                last_seen = monotonic()
-            except queue.Empty:
-                break
-
-        if monotonic() - last_seen >= idle_seconds:
-            terminate(process, grace_seconds)
-            return 124
-
-        sleep(check_interval)
-
-
 def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", required=True, type=Path)
@@ -221,27 +123,15 @@ def main(argv: Iterable[str] | None = None) -> int:
         base_env=os.environ, home=args.home, host=args.host, port=args.port,
         api_key=args.api_key, model_name=args.model_name, cors_origins=args.cors_origins,
     )
-
-    child = start_child(args.command, args.cwd, env)
-    keepalives: "queue.Queue[object]" = queue.Queue()
-    stop_event = threading.Event()
-    start_stdin_reader(sys.stdin, keepalives, stop_event)
-
-    def stop_child(signum, _frame) -> None:
-        stop_event.set()
-        terminate_process_tree(child, args.grace_seconds)
-        raise SystemExit(128 + int(signum))
-
-    signal.signal(signal.SIGTERM, stop_child)
-    signal.signal(signal.SIGINT, stop_child)
-
-    try:
-        return run_watchdog_loop(
-            child, keepalives, idle_seconds=args.idle_seconds,
-            check_interval=args.check_interval, grace_seconds=args.grace_seconds,
-        )
-    finally:
-        stop_event.set()
+    return run_supervisor(
+        command=args.command,
+        cwd=args.cwd,
+        env=env,
+        keepalive_stream=sys.stdin,
+        idle_seconds=args.idle_seconds,
+        check_interval=args.check_interval,
+        grace_seconds=args.grace_seconds,
+    )
 
 
 if __name__ == "__main__":

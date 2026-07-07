@@ -14,11 +14,12 @@ export function useHermesChatSession(
 ): {
   chatWorkspace: ChatWorkspace | null;
   isChatWorkspaceLoaded: boolean;
-  saveWorkspace: (workspace: ChatWorkspace) => void;
+  saveWorkspace: (workspace: ChatWorkspace | ((workspace: ChatWorkspace) => ChatWorkspace)) => void;
 } {
   const [chatWorkspace, setChatWorkspace] = useState<ChatWorkspace | null>(null);
   const [isChatWorkspaceLoaded, setIsChatWorkspaceLoaded] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingWorkspaceRef = useRef<ChatWorkspace | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
@@ -60,20 +61,30 @@ export function useHermesChatSession(
   }, []);
 
   const saveWorkspace = useCallback(
-    (workspace: ChatWorkspace) => {
+    (workspace: ChatWorkspace | ((workspace: ChatWorkspace) => ChatWorkspace)) => {
       if (!userId) {
         return;
       }
-      const normalized = normalizeChatWorkspace(workspace);
-      setChatWorkspace(normalized);
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-      }
-      saveTimerRef.current = setTimeout(() => {
-        void saveHermesChatWorkspace({ userId, workspace: normalized }).catch((error) => {
-          onErrorRef.current?.(toError(error, "Failed to save chat session"));
-        });
-      }, 350);
+      setChatWorkspace((current) => {
+        const base = current ?? createDefaultChatWorkspace();
+        const next = normalizeChatWorkspace(
+          typeof workspace === "function" ? workspace(base) : workspace,
+        );
+        pendingWorkspaceRef.current = next;
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+        }
+        saveTimerRef.current = setTimeout(() => {
+          const latest = pendingWorkspaceRef.current;
+          if (!latest) {
+            return;
+          }
+          void saveHermesChatWorkspace({ userId, workspace: latest }).catch((error) => {
+            onErrorRef.current?.(toError(error, "Failed to save chat session"));
+          });
+        }, 350);
+        return next;
+      });
     },
     [userId],
   );

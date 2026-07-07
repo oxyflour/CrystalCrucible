@@ -7,6 +7,7 @@ import {
   normalizeCopilotRunAttachments,
   processHermesAttachmentUpload,
 } from "./attachments";
+import { registerSession } from "./session-registry";
 
 const tempDirs: string[] = [];
 
@@ -25,9 +26,11 @@ describe("processHermesAttachmentUpload", () => {
     const dataDir = await tempDir();
     const file = new File(["hello from notes"], "notes.md", { type: "text/markdown" });
 
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Alice Example" });
     const result = await processHermesAttachmentUpload({
       dataDir,
       file,
+      sessionId: "session-1",
       userId: "Alice Example",
     });
 
@@ -43,11 +46,22 @@ describe("processHermesAttachmentUpload", () => {
 
     const attachmentId = String(result.metadata.attachmentId);
     await expect(
-      readFile(path.join(dataDir, "alice-example", "attachments", attachmentId, "notes.md"), "utf8"),
+      readFile(
+        path.join(dataDir, "alice-example", "sessions", "session-1", "attachments", attachmentId, "notes.md"),
+        "utf8",
+      ),
     ).resolves.toBe("hello from notes");
     await expect(
       readFile(
-        path.join(dataDir, "alice-example", "attachments", attachmentId, "extracted.txt"),
+        path.join(
+          dataDir,
+          "alice-example",
+          "sessions",
+          "session-1",
+          "attachments",
+          attachmentId,
+          "extracted.txt",
+        ),
         "utf8",
       ),
     ).resolves.toBe("hello from notes");
@@ -57,9 +71,14 @@ describe("processHermesAttachmentUpload", () => {
     const dataDir = await tempDir();
     const file = new File(["{}"], "data.json", { type: "application/json" });
 
-    await expect(processHermesAttachmentUpload({ dataDir, file, userId: "Alice" })).rejects.toMatchObject({
-      status: 415,
-    });
+    await expect(
+      processHermesAttachmentUpload({
+        dataDir,
+        file,
+        sessionId: "session-1",
+        userId: "Alice",
+      }),
+    ).rejects.toMatchObject({ status: 415 });
   });
 
   it("rejects oversized files", async () => {
@@ -68,9 +87,14 @@ describe("processHermesAttachmentUpload", () => {
       type: "text/plain",
     });
 
-    await expect(processHermesAttachmentUpload({ dataDir, file, userId: "Alice" })).rejects.toMatchObject({
-      status: 413,
-    });
+    await expect(
+      processHermesAttachmentUpload({
+        dataDir,
+        file,
+        sessionId: "session-1",
+        userId: "Alice",
+      }),
+    ).rejects.toMatchObject({ status: 413 });
   });
 
   it("extracts simple text-bearing PDFs into a sidecar file", async () => {
@@ -81,13 +105,22 @@ describe("processHermesAttachmentUpload", () => {
     const result = await processHermesAttachmentUpload({
       dataDir,
       file,
+      sessionId: "session-1",
       userId: "Alice",
     });
 
     expect(result.metadata.extractedText).toBe(true);
     await expect(
       readFile(
-        path.join(dataDir, "alice", "attachments", String(result.metadata.attachmentId), "extracted.txt"),
+        path.join(
+          dataDir,
+          "alice",
+          "sessions",
+          "session-1",
+          "attachments",
+          String(result.metadata.attachmentId),
+          "extracted.txt",
+        ),
         "utf8",
       ),
     ).resolves.toBe("Hello PDF");
@@ -97,7 +130,15 @@ describe("processHermesAttachmentUpload", () => {
 describe("normalizeCopilotRunAttachments", () => {
   it("converts document attachments into text while preserving image parts", async () => {
     const dataDir = await tempDir();
-    const extractedPath = path.join(dataDir, "alice", "attachments", "att-1", "extracted.txt");
+    const extractedPath = path.join(
+      dataDir,
+      "alice",
+      "sessions",
+      "session-1",
+      "attachments",
+      "att-1",
+      "extracted.txt",
+    );
     await mkdir(path.dirname(extractedPath), { recursive: true });
     await writeFile(extractedPath, "Extracted document text.", "utf8");
     const imagePart = {
@@ -124,6 +165,7 @@ describe("normalizeCopilotRunAttachments", () => {
         ],
       },
       dataDir,
+      sessionId: "session-1",
       userId: "Alice",
     });
 
@@ -136,7 +178,14 @@ describe("normalizeCopilotRunAttachments", () => {
 
   it("hydrates persisted image attachment references before sending a run", async () => {
     const dataDir = await tempDir();
-    const attachmentDir = path.join(dataDir, "alice", "attachments", "att-1");
+    const attachmentDir = path.join(
+      dataDir,
+      "alice",
+      "sessions",
+      "session-1",
+      "attachments",
+      "att-1",
+    );
     await mkdir(attachmentDir, { recursive: true });
     await writeFile(path.join(attachmentDir, "image.png"), "image-bytes");
 
@@ -162,6 +211,7 @@ describe("normalizeCopilotRunAttachments", () => {
         ],
       },
       dataDir,
+      sessionId: "session-1",
       userId: "Alice",
     });
 

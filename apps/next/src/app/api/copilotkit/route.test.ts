@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET, normalizeCopilotAttachmentRequest, POST } from "./[[...copilotkit]]/route";
-import { HERMES_USER_HEADER } from "@/lib/hermes/user";
+import { HERMES_SESSION_HEADER } from "@/lib/hermes/user";
+import { registerSession } from "@/lib/hermes/session-registry";
 
 vi.mock("@/lib/hermes/agent", () => ({
   createHermesAgent: vi.fn(async () => {
@@ -28,15 +29,23 @@ async function tempDir() {
 }
 
 afterEach(async () => {
+  delete process.env.HERMES_MANAGER_DATA_DIR;
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 describe("CopilotKit route", () => {
   it("serves the single endpoint used by the CopilotKit React client", async () => {
+    const dataDir = await tempDir();
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Alice" });
+    process.env.HERMES_MANAGER_DATA_DIR = dataDir;
+
     const response = await POST(
       new Request("http://localhost/api/copilotkit", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          [HERMES_SESSION_HEADER]: "session-1",
+        },
         body: JSON.stringify({ method: "info" }),
       }),
     );
@@ -52,7 +61,17 @@ describe("CopilotKit route", () => {
   });
 
   it("keeps the multi-route info endpoint available", async () => {
-    const response = await GET(new Request("http://localhost/api/copilotkit/info"));
+    const dataDir = await tempDir();
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Alice" });
+    process.env.HERMES_MANAGER_DATA_DIR = dataDir;
+
+    const response = await GET(
+      new Request("http://localhost/api/copilotkit/info", {
+        headers: {
+          [HERMES_SESSION_HEADER]: "session-1",
+        },
+      }),
+    );
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
@@ -65,10 +84,17 @@ describe("CopilotKit route", () => {
   });
 
   it("routes single-endpoint agent runs instead of returning 404", async () => {
+    const dataDir = await tempDir();
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Alice" });
+    process.env.HERMES_MANAGER_DATA_DIR = dataDir;
+
     const response = await POST(
       new Request("http://localhost/api/copilotkit", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          [HERMES_SESSION_HEADER]: "session-1",
+        },
         body: JSON.stringify({
           method: "agent/run",
           params: { agentId: "hermes" },
@@ -85,7 +111,17 @@ describe("CopilotKit route", () => {
 
   it("normalizes document attachments in single-endpoint agent runs", async () => {
     const dataDir = await tempDir();
-    const extractedPath = path.join(dataDir, "alice", "attachments", "att-1", "extracted.txt");
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Alice" });
+    process.env.HERMES_MANAGER_DATA_DIR = dataDir;
+    const extractedPath = path.join(
+      dataDir,
+      "alice",
+      "sessions",
+      "session-1",
+      "attachments",
+      "att-1",
+      "extracted.txt",
+    );
     await mkdir(path.dirname(extractedPath), { recursive: true });
     await writeFile(extractedPath, "Extracted document text.", "utf8");
     const imagePart = {
@@ -97,12 +133,13 @@ describe("CopilotKit route", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        [HERMES_USER_HEADER]: "Alice",
+        [HERMES_SESSION_HEADER]: "session-1",
       },
       body: JSON.stringify({
         method: "agent/run",
         params: { agentId: "hermes" },
         body: {
+          sessionId: "session-1",
           messages: [
             {
               id: "message-1",

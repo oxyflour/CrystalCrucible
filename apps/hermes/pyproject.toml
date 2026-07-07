@@ -5,12 +5,16 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "cc-supervisor",
     "hermes-agent[web]>=0.17.0",
     "mcp>=1.28.1",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+cc-supervisor = { path = "../../packages/supervisor" }
 
 [dependency-groups]
 dev = []

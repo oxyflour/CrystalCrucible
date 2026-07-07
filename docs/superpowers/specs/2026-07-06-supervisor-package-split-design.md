@@ -4,7 +4,7 @@
 
 Extract Hermes supervisor's reusable process supervision primitives into a standalone Python package at `packages/supervisor`, while keeping Hermes-specific CLI parsing, gateway env file writing, and child env assembly inside `apps/hermes`.
 
-The result should let other apps import the same watchdog utilities directly, let the supervisor package run its own tests independently, and keep the current Hermes runtime behavior unchanged.
+The result should let other apps import the same watchdog utilities directly from `cc_supervisor`, let the supervisor package run its own tests independently, and keep the current Hermes runtime behavior unchanged.
 
 ## Confirmed Decisions
 
@@ -38,7 +38,7 @@ The result should let other apps import the same watchdog utilities directly, le
 - shared process supervision behavior
 - CLI entrypoint wiring
 
-`apps/hermes/test_supervisor.py` also mixes Hermes-specific assertions with reusable watchdog and process-tree behavior tests.
+`apps/hermes/test_supervisor.py` previously mixed Hermes-specific assertions with reusable watchdog and process-tree behavior tests.
 
 The repository does not yet have an existing shared Python package under `packages/`, so this split needs to establish that pattern without forcing broader repo restructuring.
 
@@ -46,15 +46,11 @@ The repository does not yet have an existing shared Python package under `packag
 
 ### Shared Package: `packages/supervisor`
 
-The package owns reusable process supervision primitives only:
+The package owns reusable process supervision primitives, but it should expose one public orchestration API: `run_supervisor()`.
 
-- `STDIN_CLOSED`
-- `start_child()`
-- `terminate_process_tree()`
-- `start_stdin_reader()`
-- `run_watchdog_loop()`
+The lower-level child-process, stdin-reader, and watchdog helpers should remain internal package modules. They must stay Hermes-agnostic and should not know about Hermes env vars, `.env` files, command defaults, or argument parsing.
 
-These APIs must remain Hermes-agnostic. They should not know about Hermes env vars, `.env` files, command defaults, or argument parsing.
+The distribution name should be `cc-supervisor`, and the import module name should be `cc_supervisor`. This avoids a name collision with `apps/hermes/supervisor.py`, which is already used as a fixed script path by the Next.js process manager.
 
 ### Hermes App: `apps/hermes/supervisor.py`
 
@@ -67,7 +63,7 @@ Hermes keeps ownership of:
 - `parse_args()`
 - `main()`
 
-This keeps Hermes as a thin adapter that prepares config, then delegates supervision mechanics to the shared package.
+This keeps Hermes as a thin adapter that prepares config, then delegates supervision mechanics to one shared package entrypoint.
 
 ## Proposed File Structure
 
@@ -76,7 +72,7 @@ packages/supervisor/
   pyproject.toml
   README.md
   src/
-    supervisor/
+    cc_supervisor/
       __init__.py
       process.py
       stdin.py
@@ -88,20 +84,23 @@ packages/supervisor/
 
 ### File Responsibilities
 
-- `src/supervisor/process.py`
+- `src/cc_supervisor/process.py`
   - child process creation
   - Windows and POSIX process tree termination
 
-- `src/supervisor/stdin.py`
+- `src/cc_supervisor/stdin.py`
   - background stdin keepalive reader
 
-- `src/supervisor/watchdog.py`
+- `src/cc_supervisor/watchdog.py`
   - idle timeout loop
   - stdin EOF handling
   - watchdog return code behavior
 
-- `src/supervisor/__init__.py`
-  - re-export the package's public API for simple imports
+- `src/cc_supervisor/runner.py`
+  - public `run_supervisor()` entrypoint
+
+- `src/cc_supervisor/__init__.py`
+  - re-export only `run_supervisor()`
 
 This layout keeps each file focused and below the repo's preferred size ceiling.
 
@@ -125,14 +124,9 @@ The shared package handles supervision mechanics only. Hermes remains the owner 
 
 `packages/supervisor` should be a normal Python package with its own `pyproject.toml` and test configuration.
 
-`apps/hermes` should depend on it as a local path dependency so Hermes imports the installed package instead of reaching into repo-relative source files directly. This preserves a clean package boundary and allows the shared package to be tested in isolation.
+`apps/hermes` should depend on it as a local path dependency so Hermes imports `cc_supervisor` instead of reaching into repo-relative source files directly. This preserves a clean package boundary and allows the shared package to be tested in isolation.
 
-The repository root test flow should run both:
-
-- supervisor package tests
-- Hermes app tests
-
-That keeps the shared package independently verifiable while preserving coverage for Hermes adapter logic.
+The repository root test flow should run the shared supervisor package tests directly. The Hermes adapter should stay thin enough that it does not need its own dedicated unittest file after the split.
 
 ## Testing Ownership
 
@@ -147,14 +141,9 @@ Move the existing reusable behavior coverage into package tests:
 
 These tests should be split by responsibility between `test_watchdog.py` and `test_process.py`.
 
-### Tests Staying in `apps/hermes`
+### Tests Removed From `apps/hermes`
 
-Keep Hermes-specific tests in the app:
-
-- CLI default idle timeout from `parse_args()`
-- any future `.env` writing or Hermes env assembly coverage
-
-This prevents the shared package from inheriting Hermes-specific assertions.
+Do not keep a standalone `apps/hermes/test_supervisor.py` once the split is complete. The remaining Hermes adapter is intentionally thin, and the reusable supervision behavior belongs in `packages/supervisor/tests/`.
 
 ## Packaging and Tooling Changes
 
@@ -172,9 +161,9 @@ This prevents the shared package from inheriting Hermes-specific assertions.
 
 ### Repository Root
 
-- update the root test script so shared package tests run explicitly before Hermes tests
+- update the root test script so shared package tests run explicitly
 
-This keeps verification simple and makes ownership visible in CI and local workflows.
+This keeps verification simple and keeps the test ownership aligned with the shared package boundary.
 
 ## Error Handling and Behavior Guarantees
 

@@ -126,6 +126,7 @@ textarea {
 .session-shell__resize-handle[data-resize-handle-active] { background: #4978c6; }
 .session-shell__chat-panel { background: var(--background); min-width: 0; overflow: hidden; }
 .session-shell__chat-content { overflow: hidden; }
+.session-host { height: 100%; min-height: 0; }
 .session-shell__mobile-bar,
 .session-shell__drawer { display: none; }
 
@@ -157,9 +158,11 @@ textarea {
 .session-sidebar__remove-button:hover { background: #ffe8e8; color: #b42318; }
 .session-sidebar__row-icon { color: #647083; flex: 0 0 auto; }
 .session-sidebar__row-text { flex: 1 1 auto; gap: 3px; }
+.session-sidebar__row-meta { align-items: center; display: flex; gap: 8px; }
 .session-sidebar__row-date,
 .session-sidebar__empty,
 .session-sidebar__status-meta { color: #647083; font-size: 12px; line-height: 1.2; }
+.session-sidebar__row-state { color: #234263; font-size: 11px; font-weight: 600; text-transform: uppercase; }
 .session-sidebar__empty { padding: 10px 8px; }
 .session-sidebar__status-panel { border-top: 1px solid rgba(100, 112, 131, 0.16); bottom: 0; flex: 0 0 auto; gap: 6px; padding: 10px 12px; position: sticky; }
 .session-sidebar__status-line { align-items: center; color: #234263; display: flex; font-size: 13px; gap: 7px; line-height: 1.2; }

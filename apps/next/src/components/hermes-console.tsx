@@ -1,11 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CopilotKit } from "@copilotkit/react-core/v2";
-import { ForkableCopilotChat } from "@/components/copilot-message-forks";
 import { HermesChatShell } from "@/components/hermes-chat-shell";
+import { HermesSessionHost } from "@/components/hermes-session-host";
 import { useHermesFrontendTool } from "@/lib/frontend-tools/use-hermes-frontend-tool";
-import { getActiveChatWorkspaceSession } from "@/lib/chat-workspace";
 import {
   addChatWorkspaceSession,
   isChatSessionSnapshotContentEqual,
@@ -14,13 +12,8 @@ import {
   selectChatWorkspaceSession,
 } from "@/lib/chat-workspace-actions";
 import type { ChatSessionSnapshot } from "@/lib/chat-session";
-import {
-  HERMES_ATTACHMENT_ACCEPT,
-  HERMES_ATTACHMENT_MAX_SIZE,
-} from "@/lib/hermes/attachment-config";
-import { uploadHermesAttachment } from "@/lib/hermes/attachment-upload";
 import { useHermesChatSession } from "@/lib/hermes/use-hermes-chat-session";
-import { HERMES_USER_HEADER } from "@/lib/hermes/user";
+import { HERMES_SESSION_HEADER } from "@/lib/hermes/user";
 
 const NOTICE_TOOL_SCHEMA = {
   type: "object",
@@ -36,27 +29,12 @@ const NOTICE_TOOL_SCHEMA = {
 export function HermesConsole() {
   const [activeUserId, setActiveUserId] = useState("");
   const [frontendNotice, setFrontendNotice] = useState("");
-  const [isChatRunning, setIsChatRunning] = useState(false);
+  const [runningSessionIds, setRunningSessionIds] = useState<string[]>([]);
 
   useEffect(() => {
     const userId = getOrCreateBrowserUserId();
     setActiveUserId(userId);
   }, []);
-
-  useEffect(() => {
-    if (!activeUserId) {
-      return;
-    }
-
-    void fetch("/api/hermes/session", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        [HERMES_USER_HEADER]: activeUserId,
-      },
-      body: JSON.stringify({ userId: activeUserId }),
-    }).catch(() => undefined);
-  }, [activeUserId]);
 
   const showNotice = useCallback((message: string) => {
     setFrontendNotice(message.trim().slice(0, 240) || "Chat session sync failed.");
@@ -68,66 +46,79 @@ export function HermesConsole() {
       showNotice(error.message);
     },
   );
-  const activeSession = chatWorkspace ? getActiveChatWorkspaceSession(chatWorkspace) : null;
-
-  const copilotHeaders = useMemo(
-    () => () => ({
-      [HERMES_USER_HEADER]: activeUserId,
-    }),
-    [activeUserId],
+  const activeSession = useMemo(
+    () => chatWorkspace?.sessions.find((session) => session.id === chatWorkspace.activeSessionId) ?? null,
+    [chatWorkspace],
   );
 
-  const handleAttachmentUpload = useCallback(
-    (file: File) => uploadHermesAttachment(file, { userId: activeUserId }),
-    [activeUserId],
-  );
+  useEffect(() => {
+    if (!activeSession?.id) {
+      return;
+    }
 
-  const handleAttachmentUploadFailed = useCallback((error: { message: string }) => {
-    showNotice(error.message || "Attachment upload failed.");
-  }, [showNotice]);
+    void fetch("/api/hermes/session", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HERMES_SESSION_HEADER]: activeSession.id,
+      },
+      body: JSON.stringify({ sessionId: activeSession.id }),
+    }).catch(() => undefined);
+  }, [activeSession?.id]);
 
-  const handleRunStateChange = useCallback((isRunning: boolean) => {
-    setIsChatRunning((current) => current === isRunning ? current : isRunning);
+  const handleRunStateChange = useCallback((sessionId: string, isRunning: boolean) => {
+    setRunningSessionIds((current) => {
+      const next = new Set(current);
+      if (isRunning) {
+        next.add(sessionId);
+      } else {
+        next.delete(sessionId);
+      }
+      const sorted = [...next].sort();
+      return sorted.length === current.length && sorted.every((value, index) => value === current[index])
+        ? current
+        : sorted;
+    });
   }, []);
 
   const handleCreateSession = useCallback(() => {
-    if (!chatWorkspace || isChatRunning) {
+    if (!chatWorkspace || !isChatWorkspaceLoaded) {
       return;
     }
-    saveWorkspace(addChatWorkspaceSession(chatWorkspace));
-  }, [chatWorkspace, isChatRunning, saveWorkspace]);
+    saveWorkspace((current) => addChatWorkspaceSession(current));
+  }, [chatWorkspace, isChatWorkspaceLoaded, saveWorkspace]);
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
-      if (!chatWorkspace || isChatRunning) {
+      if (!chatWorkspace || !isChatWorkspaceLoaded) {
         return;
       }
-      saveWorkspace(selectChatWorkspaceSession(chatWorkspace, sessionId));
+      saveWorkspace((current) => selectChatWorkspaceSession(current, sessionId));
     },
-    [chatWorkspace, isChatRunning, saveWorkspace],
+    [chatWorkspace, isChatWorkspaceLoaded, saveWorkspace],
   );
 
   const handleRemoveSession = useCallback(
     (sessionId: string) => {
-      if (!chatWorkspace || isChatRunning) {
+      if (!chatWorkspace || runningSessionIds.includes(sessionId)) {
         return;
       }
-      saveWorkspace(removeChatWorkspaceSession(chatWorkspace, sessionId));
+      saveWorkspace((current) => removeChatWorkspaceSession(current, sessionId));
     },
-    [chatWorkspace, isChatRunning, saveWorkspace],
+    [chatWorkspace, runningSessionIds, saveWorkspace],
   );
 
   const handleSnapshotChange = useCallback(
-    (snapshot: ChatSessionSnapshot) => {
-      if (!chatWorkspace || !activeSession) {
-        return;
-      }
-      if (isChatSessionSnapshotContentEqual(activeSession.snapshot, snapshot)) {
-        return;
-      }
-      saveWorkspace(replaceChatWorkspaceSessionSnapshot(chatWorkspace, activeSession.id, snapshot));
+    (sessionId: string, snapshot: ChatSessionSnapshot) => {
+      saveWorkspace((current) => {
+        const previousSnapshot = current.sessions.find((session) => session.id === sessionId)?.snapshot;
+        if (!previousSnapshot || isChatSessionSnapshotContentEqual(previousSnapshot, snapshot)) {
+          return current;
+        }
+        return replaceChatWorkspaceSessionSnapshot(current, sessionId, snapshot);
+      });
     },
-    [activeSession, chatWorkspace, saveWorkspace],
+    [saveWorkspace],
   );
 
   useHermesFrontendTool<{ message?: unknown }>({
@@ -156,39 +147,23 @@ export function HermesConsole() {
         {activeUserId && isChatWorkspaceLoaded && chatWorkspace && activeSession ? (
           <HermesChatShell
             activeSessionId={chatWorkspace.activeSessionId}
-            disabled={isChatRunning}
             onCreateSession={handleCreateSession}
             onRemoveSession={handleRemoveSession}
             onSelectSession={handleSelectSession}
+            runningSessionIds={runningSessionIds}
             sessions={chatWorkspace.sessions}
           >
-            <CopilotKit
-              runtimeUrl="/api/copilotkit"
-              agent="hermes"
-              headers={copilotHeaders}
-              properties={{ userId: activeUserId }}
-              showDevConsole={false}
-            >
-              <ForkableCopilotChat
-                key={`${activeUserId}:${activeSession.id}`}
-                agentId="hermes"
-                initialSnapshot={activeSession.snapshot}
+            {chatWorkspace.sessions.map((session) => (
+              <HermesSessionHost
+                key={session.id}
+                initialSnapshot={session.snapshot}
+                onNotice={showNotice}
                 onRunStateChange={handleRunStateChange}
                 onSnapshotChange={handleSnapshotChange}
-                attachments={{
-                  enabled: true,
-                  accept: HERMES_ATTACHMENT_ACCEPT,
-                  maxSize: HERMES_ATTACHMENT_MAX_SIZE,
-                  onUpload: handleAttachmentUpload,
-                  onUploadFailed: handleAttachmentUploadFailed,
-                }}
-                labels={{
-                  modalHeaderTitle: "Hermes",
-                  welcomeMessageText: "Hi There!",
-                  chatInputPlaceholder: "Talk to Hermes",
-                }}
+                sessionId={session.id}
+                visible={session.id === chatWorkspace.activeSessionId}
               />
-            </CopilotKit>
+            ))}
           </HermesChatShell>
         ) : (
           <div className="empty-chat">Starting session</div>

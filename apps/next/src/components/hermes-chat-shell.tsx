@@ -15,7 +15,7 @@ import {
 type HermesChatShellProps = {
   sessions: readonly ChatWorkspaceSession[];
   activeSessionId: string | null;
-  disabled: boolean;
+  runningSessionIds: readonly string[];
   onCreateSession: () => void;
   onRemoveSession: (sessionId: string) => void;
   onSelectSession: (sessionId: string) => void;
@@ -25,7 +25,7 @@ type HermesChatShellProps = {
 export function HermesChatShell({
   sessions,
   activeSessionId,
-  disabled,
+  runningSessionIds,
   onCreateSession,
   onRemoveSession,
   onSelectSession,
@@ -35,6 +35,7 @@ export function HermesChatShell({
   const drawerButtonRef = useRef<HTMLButtonElement | null>(null);
   const drawerCloseButtonRef = useRef<HTMLButtonElement | null>(null);
   const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const runningSessionIdSet = new Set(runningSessionIds);
 
   const closeSidebar = useCallback(() => {
     setIsSidebarOpen(false);
@@ -48,27 +49,21 @@ export function HermesChatShell({
   }, [isSidebarOpen]);
 
   const handleCreateSession = useCallback(() => {
-    if (disabled) {
-      return;
-    }
     onCreateSession();
     closeSidebar();
-  }, [closeSidebar, disabled, onCreateSession]);
+  }, [closeSidebar, onCreateSession]);
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
-      if (disabled) {
-        return;
-      }
       onSelectSession(sessionId);
       closeSidebar();
     },
-    [closeSidebar, disabled, onSelectSession],
+    [closeSidebar, onSelectSession],
   );
 
   const handleRemoveSession = useCallback(
     (sessionId: string) => {
-      if (disabled) {
+      if (runningSessionIdSet.has(sessionId)) {
         return;
       }
       const session = sessions.find((item) => item.id === sessionId);
@@ -81,7 +76,7 @@ export function HermesChatShell({
         closeSidebar();
       }
     },
-    [activeSessionId, closeSidebar, disabled, onRemoveSession, sessions],
+    [activeSessionId, closeSidebar, onRemoveSession, runningSessionIdSet, sessions],
   );
 
   const handleDrawerKeyDown = useCallback(
@@ -96,10 +91,10 @@ export function HermesChatShell({
   const renderSidebar = () => (
     <SessionSidebar
       activeSessionId={activeSessionId}
-      disabled={disabled}
       onCreateSession={handleCreateSession}
       onRemoveSession={handleRemoveSession}
       onSelectSession={handleSelectSession}
+      runningSessionIds={runningSessionIds}
       sessions={sessions}
     />
   );

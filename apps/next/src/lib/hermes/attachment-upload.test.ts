@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { HERMES_USER_HEADER } from "./user";
+import { HERMES_SESSION_HEADER } from "./user";
 import { uploadHermesAttachment } from "./attachment-upload";
 
 describe("uploadHermesAttachment", () => {
@@ -16,7 +16,7 @@ describe("uploadHermesAttachment", () => {
 
     const result = await uploadHermesAttachment(file, {
       fetch: fetchImpl,
-      userId: "Alice",
+      sessionId: "session-1",
     });
 
     expect(result).toMatchObject({
@@ -28,7 +28,7 @@ describe("uploadHermesAttachment", () => {
       "/api/hermes/attachments",
       expect.objectContaining({
         method: "POST",
-        headers: { [HERMES_USER_HEADER]: "Alice" },
+        headers: { [HERMES_SESSION_HEADER]: "session-1" },
         body: expect.any(FormData),
       }),
     );
@@ -42,7 +42,7 @@ describe("uploadHermesAttachment", () => {
     await expect(
       uploadHermesAttachment(new File(["{}"], "data.json"), {
         fetch: fetchImpl,
-        userId: "Alice",
+        sessionId: "session-1",
       }),
     ).rejects.toThrow("Unsupported file type");
   });

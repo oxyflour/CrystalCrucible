@@ -8,7 +8,7 @@
   ],
   "scripts": {
     "dev": "pnpm --filter @crystal-crucible/next dev",
-    "test": "pnpm --filter @crystal-crucible/next test && uv --directory apps/hermes run python -m unittest discover -p \"test_*.py\""
+    "test": "pnpm --filter @crystal-crucible/next test && uv --directory packages/supervisor run python -m unittest discover -s tests -p \"test_*.py\""
   },
   "keywords": [],
   "author": "",

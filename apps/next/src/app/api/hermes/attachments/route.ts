@@ -1,6 +1,9 @@
 import { processHermesAttachmentUpload, HermesAttachmentError } from "@/lib/hermes/attachments";
 import { getHermesRuntimeConfig } from "@/lib/hermes/manager";
-import { resolveHermesUserId } from "@/lib/hermes/user";
+import {
+  HermesSessionContextError,
+  requireHermesSessionContext,
+} from "@/lib/hermes/session-context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,13 +30,21 @@ export async function handleAttachmentPost(request: Request, options: Attachment
   }
 
   try {
+    const { sessionId, userId } = await requireHermesSessionContext({
+      dataDir: options.dataDir ?? getHermesRuntimeConfig().dataDir,
+      request,
+    });
     const result = await processHermesAttachmentUpload({
       dataDir: options.dataDir ?? getHermesRuntimeConfig().dataDir,
       file,
-      userId: resolveHermesUserId({ request }),
+      sessionId,
+      userId,
     });
     return Response.json(result);
   } catch (error) {
+    if (error instanceof HermesSessionContextError) {
+      return jsonError("invalid_session", error.message, error.status);
+    }
     if (error instanceof HermesAttachmentError) {
       return jsonError(error.code, error.message, error.status);
     }

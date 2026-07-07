@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HERMES_USER_HEADER } from "@/lib/hermes/user";
+import { HERMES_SESSION_HEADER } from "@/lib/hermes/user";
+import { registerSession } from "@/lib/hermes/session-registry";
 import { handleAttachmentPost } from "./route";
 
 const tempDirs: string[] = [];
@@ -20,6 +21,7 @@ afterEach(async () => {
 describe("POST /api/hermes/attachments", () => {
   it("stores accepted uploads for the current user", async () => {
     const dataDir = await tempDir();
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Route User" });
     const form = new FormData();
     form.set("file", new File(["hello"], "notes.txt", { type: "text/plain" }));
 
@@ -27,7 +29,7 @@ describe("POST /api/hermes/attachments", () => {
       new Request("http://localhost/api/hermes/attachments", {
         method: "POST",
         headers: {
-          [HERMES_USER_HEADER]: "Route User",
+          [HERMES_SESSION_HEADER]: "session-1",
         },
         body: form,
       }),
@@ -48,12 +50,24 @@ describe("POST /api/hermes/attachments", () => {
 
     const attachmentId = String(body.metadata.attachmentId);
     await expect(
-      readFile(path.join(dataDir, "route-user", "attachments", attachmentId, "notes.txt"), "utf8"),
+      readFile(
+        path.join(
+          dataDir,
+          "route-user",
+          "sessions",
+          "session-1",
+          "attachments",
+          attachmentId,
+          "notes.txt",
+        ),
+        "utf8",
+      ),
     ).resolves.toBe("hello");
   });
 
   it("rejects unsupported uploads", async () => {
     const dataDir = await tempDir();
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Route User" });
     const form = new FormData();
     form.set("file", new File(["{}"], "data.json", { type: "application/json" }));
 
@@ -61,7 +75,7 @@ describe("POST /api/hermes/attachments", () => {
       new Request("http://localhost/api/hermes/attachments", {
         method: "POST",
         headers: {
-          [HERMES_USER_HEADER]: "Route User",
+          [HERMES_SESSION_HEADER]: "session-1",
         },
         body: form,
       }),

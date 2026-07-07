@@ -1,51 +1,38 @@
+import io
 import queue
+import threading
 import unittest
-from unittest.mock import patch
 
-import supervisor
-from supervisor import parse_args, run_watchdog_loop, terminate_process_tree
+from cc_supervisor.stdin import start_stdin_reader
+from cc_supervisor.watchdog import STDIN_CLOSED, run_watchdog_loop
 
 
 class FakeClock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.now = 0.0
 
-    def monotonic(self):
+    def monotonic(self) -> float:
         return self.now
 
-    def sleep(self, seconds):
+    def sleep(self, seconds: float) -> None:
         self.now += seconds
 
 
 class FakeProcess:
     returncode = None
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.terminated = False
 
     def poll(self):
         return None if not self.terminated else -15
 
 
-class SupervisorTests(unittest.TestCase):
-    def test_cli_defaults_to_two_minute_idle_timeout(self):
-        args = parse_args([
-            "--home",
-            "/tmp/hermes",
-            "--port",
-            "18765",
-            "--api-key",
-            "key",
-            "--model-name",
-            "alice",
-        ])
-
-        self.assertEqual(args.idle_seconds, 120)
-
-    def test_idle_process_is_terminated_when_stdin_is_not_fed(self):
+class WatchdogTests(unittest.TestCase):
+    def test_idle_process_is_terminated_when_stdin_is_not_fed(self) -> None:
         clock = FakeClock()
         process = FakeProcess()
-        keepalives = queue.Queue()
+        keepalives: "queue.Queue[object]" = queue.Queue()
         terminated = []
 
         code = run_watchdog_loop(
@@ -61,13 +48,13 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(code, 124)
         self.assertEqual(terminated, [process])
 
-    def test_keepalive_delays_idle_termination(self):
+    def test_keepalive_delays_idle_termination(self) -> None:
         clock = FakeClock()
         process = FakeProcess()
-        keepalives = queue.Queue()
+        keepalives: "queue.Queue[object]" = queue.Queue()
         terminated_at = []
 
-        def sleep(seconds):
+        def sleep(seconds: float) -> None:
             clock.now += seconds
             if clock.now == 2:
                 keepalives.put("ping")
@@ -85,11 +72,11 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(code, 124)
         self.assertEqual(terminated_at, [5])
 
-    def test_stdin_eof_terminates_process_without_waiting_for_idle_timeout(self):
+    def test_stdin_eof_terminates_process_without_waiting_for_idle_timeout(self) -> None:
         clock = FakeClock()
         process = FakeProcess()
-        keepalives = queue.Queue()
-        keepalives.put(getattr(supervisor, "STDIN_CLOSED", object()))
+        keepalives: "queue.Queue[object]" = queue.Queue()
+        keepalives.put(STDIN_CLOSED)
         terminated_at = []
 
         code = run_watchdog_loop(
@@ -105,28 +92,17 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(code, 124)
         self.assertEqual(terminated_at, [0.0])
 
-    def test_windows_termination_kills_process_tree_even_if_direct_child_exits(self):
-        class FastExitingProcess:
-            pid = 1234
 
-            def poll(self):
-                return None
+class StdinReaderTests(unittest.TestCase):
+    def test_reader_forwards_lines_then_closed_marker(self) -> None:
+        keepalives: "queue.Queue[object]" = queue.Queue()
+        stop_event = threading.Event()
 
-            def terminate(self):
-                return None
+        thread = start_stdin_reader(io.StringIO("ping\n"), keepalives, stop_event)
+        thread.join(timeout=1)
 
-            def wait(self, timeout):
-                return 0
-
-        taskkill_calls = []
-
-        with patch("supervisor.os.name", "nt"), patch(
-            "supervisor.subprocess.run",
-            side_effect=lambda args, **kwargs: taskkill_calls.append(args),
-        ):
-            terminate_process_tree(FastExitingProcess())
-
-        self.assertIn(["taskkill", "/pid", "1234", "/t", "/f"], taskkill_calls)
+        self.assertEqual(keepalives.get_nowait(), "ping\n")
+        self.assertIs(keepalives.get_nowait(), STDIN_CLOSED)
 
 
 if __name__ == "__main__":

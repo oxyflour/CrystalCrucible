@@ -131,14 +131,15 @@ describe("copilot fork helpers", () => {
     expect(getCopilotChatThreadId("fork-1")).toBeUndefined();
   });
 
-  it("exposes chat run state so session navigation can be disabled", () => {
+  it("exposes chat run state with session ownership", () => {
     const source = readFileSync(
       resolve(repoDir, "src/components/copilot-message-forks.tsx"),
       "utf8",
     );
 
+    expect(source).toContain("sessionId");
     expect(source).toContain("onRunStateChange");
-    expect(source).toContain("onRunStateChange?.(agent.isRunning)");
+    expect(source).toContain("onRunStateChange?.(sessionId, agent.isRunning)");
   });
 
   it("does not persist observed messages before loading the selected session snapshot", () => {
@@ -195,8 +196,9 @@ describe("copilot fork helpers", () => {
     expect(source).toContain("useHermesChatSession");
     expect(source).toContain("<HermesChatShell");
     expect(source).toContain("activeSessionId={chatWorkspace.activeSessionId}");
-    expect(source).toContain("initialSnapshot={activeSession.snapshot}");
-    expect(source).toContain("setIsChatRunning((current) => current === isRunning ? current : isRunning)");
+    expect(source).toContain("<HermesSessionHost");
+    expect(source).toContain("runningSessionIds={runningSessionIds}");
+    expect(source).toContain("initialSnapshot={session.snapshot}");
     expect(source).toContain("onSnapshotChange={handleSnapshotChange}");
     expect(source).toContain("onRunStateChange={handleRunStateChange}");
   });

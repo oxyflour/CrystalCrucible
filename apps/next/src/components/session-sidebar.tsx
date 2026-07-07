@@ -11,7 +11,7 @@ export type ChatWorkspaceSession = {
 type SessionSidebarProps = {
   sessions: readonly ChatWorkspaceSession[];
   activeSessionId: string | null;
-  disabled: boolean;
+  runningSessionIds: readonly string[];
   onCreateSession: () => void;
   onRemoveSession: (sessionId: string) => void;
   onSelectSession: (sessionId: string) => void;
@@ -20,12 +20,13 @@ type SessionSidebarProps = {
 export function SessionSidebar({
   sessions,
   activeSessionId,
-  disabled,
+  runningSessionIds,
   onCreateSession,
   onRemoveSession,
   onSelectSession,
 }: SessionSidebarProps) {
   const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const runningSessionIdSet = new Set(runningSessionIds);
 
   return (
     <aside className="session-sidebar" aria-label="Hermes sessions">
@@ -37,7 +38,6 @@ export function SessionSidebar({
         <button
           aria-label="New session"
           className="session-sidebar__new-button"
-          disabled={disabled}
           onClick={onCreateSession}
           title="New session"
           type="button"
@@ -51,31 +51,34 @@ export function SessionSidebar({
         {sessions.length ? (
           sessions.map((session) => {
             const isActive = session.id === activeSessionId;
+            const isRunning = runningSessionIdSet.has(session.id);
 
             return (
               <div key={session.id} className="session-sidebar__item">
                 <button
                   aria-current={isActive ? "page" : undefined}
                   className={`session-sidebar__row${isActive ? " session-sidebar__row--active" : ""}`}
-                  disabled={disabled}
                   onClick={() => onSelectSession(session.id)}
                   type="button"
                 >
                   <MessageSquare aria-hidden="true" className="session-sidebar__row-icon" size={15} />
                   <span className="session-sidebar__row-text">
                     <span className="session-sidebar__row-title">{session.title || "Untitled"}</span>
-                    <time
-                      className="session-sidebar__row-date"
-                      dateTime={toDateTimeValue(session.updatedAt)}
-                    >
-                      {formatUpdatedAt(session.updatedAt)}
-                    </time>
+                    <span className="session-sidebar__row-meta">
+                      <time
+                        className="session-sidebar__row-date"
+                        dateTime={toDateTimeValue(session.updatedAt)}
+                      >
+                        {formatUpdatedAt(session.updatedAt)}
+                      </time>
+                      {isRunning ? <span className="session-sidebar__row-state">Running</span> : null}
+                    </span>
                   </span>
                 </button>
                 <button
                   aria-label={`Remove ${session.title || "session"}`}
                   className="session-sidebar__remove-button"
-                  disabled={disabled}
+                  disabled={isRunning}
                   onClick={() => onRemoveSession(session.id)}
                   title="Remove session"
                   type="button"
@@ -93,11 +96,15 @@ export function SessionSidebar({
       <footer className="session-sidebar__status-panel" aria-label="Session status">
         <div className="session-sidebar__status-line">
           <Activity aria-hidden="true" size={14} />
-          <span>{disabled ? "Running" : "Ready"}</span>
+          <span>{runningSessionIds.length > 0 ? `Running ${runningSessionIds.length}` : "Ready"}</span>
         </div>
         <div className="session-sidebar__status-meta">
           <span>{sessions.length} sessions</span>
-          <span>{activeSession?.title || "No active session"}</span>
+          <span>
+            {activeSession
+              ? `${activeSession.title || "Untitled"}${runningSessionIdSet.has(activeSession.id) ? " · Running" : ""}`
+              : "No active session"}
+          </span>
         </div>
       </footer>
     </aside>

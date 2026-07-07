@@ -1,10 +1,22 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { OpenAIAdapter } from "@copilotkit/runtime";
 import { BuiltInAgent } from "@copilotkit/runtime/v2";
-import { getHermesManager } from "./manager";
+import { getHermesManager, getHermesRuntimeConfig } from "./manager";
 import type { ManagedHermesSession } from "./process-manager";
+import { resolveSessionOwner } from "./session-registry";
 
-export async function createHermesAgent(userId: string): Promise<BuiltInAgent> {
+export async function createHermesAgent(
+  sessionId: string,
+  options: { dataDir?: string } = {},
+): Promise<BuiltInAgent> {
+  if (!sessionId) {
+    throw new Error("Missing Hermes sessionId");
+  }
+  const dataDir = options.dataDir ?? getHermesRuntimeConfig().dataDir;
+  const userId = await resolveSessionOwner({ dataDir, sessionId });
+  if (!userId) {
+    throw new Error(`Unknown Hermes sessionId: ${sessionId}`);
+  }
   const manager = getHermesManager();
   const session = await manager.getOrCreate(userId);
   const model = new HermesOpenAIAdapter(session).getLanguageModel();

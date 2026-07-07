@@ -20,10 +20,12 @@ describe("Hermes chat shell source contract", () => {
     expect(source).toContain("collapsible");
   });
 
-  it("keeps session controls disabled while chat is running", () => {
+  it("shows per-session running state without globally disabling session controls", () => {
     const source = readSource("src/components/session-sidebar.tsx");
 
-    expect(source).toContain("disabled={disabled}");
+    expect(source).toContain("runningSessionIds");
+    expect(source).toContain("isRunning");
+    expect(source).toContain("session-sidebar__row-state");
     expect(source).toContain("onCreateSession");
     expect(source).toContain("onSelectSession(session.id)");
     expect(source).toContain("onRemoveSession(session.id)");

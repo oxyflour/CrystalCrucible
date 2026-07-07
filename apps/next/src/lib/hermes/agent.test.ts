@@ -1,8 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { streamText } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHermesAgent, filterHermesOpenAISseFetch, HermesOpenAIAdapter } from "./agent";
 import { getHermesManager } from "./manager";
 import type { ManagedHermesSession } from "./process-manager";
+import { registerSession } from "./session-registry";
 
 vi.mock("./manager", () => ({
   getHermesManager: vi.fn(),
@@ -30,14 +34,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const tempDirs: string[] = [];
+
+async function tempDir() {
+  const dir = await mkdtemp(path.join(tmpdir(), "hermes-agent-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
 describe("createHermesAgent", () => {
   it("uses the user's Hermes session as a CopilotKit chat model", async () => {
+    const dataDir = await tempDir();
+    await registerSession({ dataDir, sessionId: "session-1", userId: "Alice" });
     const manager = {
       getOrCreate: vi.fn(async () => session),
     };
     vi.mocked(getHermesManager).mockReturnValue(manager as never);
 
-    const agent = await createHermesAgent("Alice");
+    const agent = await createHermesAgent("session-1", { dataDir });
 
     expect(manager.getOrCreate).toHaveBeenCalledWith("Alice");
     const config = (agent as unknown as { config: Record<string, unknown> }).config;

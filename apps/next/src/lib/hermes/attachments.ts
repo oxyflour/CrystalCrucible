@@ -5,7 +5,19 @@ import {
   HERMES_ATTACHMENT_ACCEPT,
   HERMES_ATTACHMENT_MAX_SIZE,
 } from "./attachment-config";
-import { slugifyUserId } from "./session-id";
+import {
+  readHermesAttachmentBuffer,
+  readHermesExtractedText,
+  safeHermesAttachmentFilename,
+} from "./attachment-storage";
+import {
+  extractHermesAttachmentText,
+  isSupportedHermesAttachmentMimeType,
+  resolveHermesAttachmentMimeType,
+} from "./attachment-content";
+import {
+  getHermesSessionAttachmentDir,
+} from "./session-paths";
 
 export { HERMES_ATTACHMENT_ACCEPT, HERMES_ATTACHMENT_MAX_SIZE };
 
@@ -37,10 +49,12 @@ export class HermesAttachmentError extends Error {
 export async function processHermesAttachmentUpload({
   dataDir,
   file,
+  sessionId,
   userId,
 }: {
   dataDir: string;
   file: File;
+  sessionId: string;
   userId: string;
 }): Promise<HermesAttachmentUploadResult> {
   if (file.size > HERMES_ATTACHMENT_MAX_SIZE) {
@@ -48,13 +62,13 @@ export async function processHermesAttachmentUpload({
   }
 
   const filename = sanitizeFilename(file.name);
-  const mimeType = resolveMimeType(file);
-  if (!isSupportedMimeType(mimeType)) {
+  const mimeType = resolveHermesAttachmentMimeType(file);
+  if (!isSupportedHermesAttachmentMimeType(mimeType)) {
     throw new HermesAttachmentError(415, "unsupported_file_type", "Unsupported file type");
   }
 
   const attachmentId = randomUUID();
-  const attachmentDir = path.join(dataDir, slugifyUserId(userId), "attachments", attachmentId);
+  const attachmentDir = getHermesSessionAttachmentDir(dataDir, userId, sessionId, attachmentId);
   await mkdir(attachmentDir, { recursive: true });
 
   const buffer = Buffer.from(await file.arrayBuffer());
@@ -66,7 +80,7 @@ export async function processHermesAttachmentUpload({
     originalMimeType: mimeType,
   };
 
-  const extractedText = extractText(buffer, mimeType);
+  const extractedText = extractHermesAttachmentText(buffer, mimeType);
   if (extractedText !== null) {
     await writeFile(path.join(attachmentDir, "extracted.txt"), extractedText, "utf8");
     metadata.extractedText = true;
@@ -83,10 +97,12 @@ export async function processHermesAttachmentUpload({
 export async function normalizeCopilotRunAttachments({
   body,
   dataDir,
+  sessionId,
   userId,
 }: {
   body: any;
   dataDir: string;
+  sessionId: string;
   userId: string;
 }): Promise<any> {
   if (!body || typeof body !== "object" || !Array.isArray(body.messages)) {
@@ -103,6 +119,7 @@ export async function normalizeCopilotRunAttachments({
         content: await normalizeContentParts({
           parts: message.content,
           dataDir,
+          sessionId,
           userId,
         }),
       };
@@ -115,15 +132,22 @@ export async function normalizeCopilotRunAttachments({
 async function normalizeContentParts({
   parts,
   dataDir,
+  sessionId,
   userId,
 }: {
   parts: any[];
   dataDir: string;
+  sessionId: string;
   userId: string;
 }) {
   const normalized = [];
   for (const part of parts) {
-    const hydratedPart = await hydratePersistedAttachmentReference({ part, dataDir, userId });
+    const hydratedPart = await hydratePersistedAttachmentReference({
+      part,
+      dataDir,
+      sessionId,
+      userId,
+    });
     if (hydratedPart?.type !== "document") {
       normalized.push(hydratedPart);
       continue;
@@ -131,7 +155,12 @@ async function normalizeContentParts({
 
     const metadata = readPartMetadata(hydratedPart);
     const text = metadata?.attachmentId
-      ? await readExtractedText(dataDir, userId, metadata.attachmentId)
+      ? await readHermesExtractedText({
+        dataDir,
+        userId,
+        sessionId,
+        attachmentId: metadata.attachmentId,
+      })
       : null;
     normalized.push({
       type: "text",
@@ -144,10 +173,12 @@ async function normalizeContentParts({
 async function hydratePersistedAttachmentReference({
   part,
   dataDir,
+  sessionId,
   userId,
 }: {
   part: any;
   dataDir: string;
+  sessionId: string;
   userId: string;
 }) {
   if (part?.source?.type !== "attachment") {
@@ -161,15 +192,13 @@ async function hydratePersistedAttachmentReference({
   }
 
   try {
-    const buffer = await readFile(
-      path.join(
-        dataDir,
-        slugifyUserId(userId),
-        "attachments",
-        metadata.attachmentId,
-        sanitizeFilename(metadata.filename),
-      ),
-    );
+    const buffer = await readHermesAttachmentBuffer({
+      dataDir,
+      userId,
+      sessionId,
+      attachmentId: metadata.attachmentId,
+      filename: metadata.filename,
+    });
     return {
       ...part,
       source: {
@@ -193,24 +222,6 @@ function formatAttachedText(filename: string | undefined, text: string | null): 
   return text?.trim()
     ? `${label}:\n\n${text.trim()}`
     : `${label}: no extractable text was found.`;
-}
-
-async function readExtractedText(
-  dataDir: string,
-  userId: string,
-  attachmentId: string,
-): Promise<string | null> {
-  if (!/^[a-zA-Z0-9_-]+$/.test(attachmentId)) {
-    return null;
-  }
-  try {
-    return await readFile(
-      path.join(dataDir, slugifyUserId(userId), "attachments", attachmentId, "extracted.txt"),
-      "utf8",
-    );
-  } catch {
-    return null;
-  }
 }
 
 function readPartMetadata(
@@ -243,68 +254,6 @@ function readPartMetadata(
   return { attachmentId, filename, originalMimeType };
 }
 
-function extractText(buffer: Buffer, mimeType: string): string | null {
-  if (mimeType === "application/pdf") {
-    return extractPdfText(buffer);
-  }
-  if (isTextMimeType(mimeType)) {
-    return buffer.toString("utf8").replace(/^\uFEFF/, "");
-  }
-  return null;
-}
-
-function extractPdfText(buffer: Buffer): string {
-  const raw = buffer.toString("latin1");
-  const strings = [...raw.matchAll(/\(([^()]*)\)\s*Tj/g)].map((match) =>
-    unescapePdfString(match[1]),
-  );
-  return strings.join("\n").trim();
-}
-
-function unescapePdfString(value: string): string {
-  return value
-    .replace(/\\n/g, "\n")
-    .replace(/\\r/g, "\r")
-    .replace(/\\t/g, "\t")
-    .replace(/\\\(/g, "(")
-    .replace(/\\\)/g, ")")
-    .replace(/\\\\/g, "\\");
-}
-
-function resolveMimeType(file: File): string {
-  const extensionMimeType = mimeTypeFromExtension(file.name);
-  const declaredType = file.type.trim().toLowerCase().split(";")[0];
-  if (!declaredType || declaredType === "application/octet-stream") {
-    return extensionMimeType ?? "application/octet-stream";
-  }
-  return declaredType;
-}
-
-function mimeTypeFromExtension(filename: string): string | null {
-  switch (path.extname(filename).toLowerCase()) {
-    case ".txt":
-      return "text/plain";
-    case ".md":
-      return "text/markdown";
-    case ".csv":
-      return "text/csv";
-    case ".pdf":
-      return "application/pdf";
-    default:
-      return null;
-  }
-}
-
-function isSupportedMimeType(mimeType: string): boolean {
-  return mimeType.startsWith("image/") || isTextMimeType(mimeType) || mimeType === "application/pdf";
-}
-
-function isTextMimeType(mimeType: string): boolean {
-  return mimeType === "text/plain" || mimeType === "text/markdown" || mimeType === "text/csv";
-}
-
 function sanitizeFilename(filename: string): string {
-  const base = path.basename(filename.replaceAll("\\", "/"));
-  const safe = base.replace(/[<>:"/\\|?*\x00-\x1F]+/g, "_").trim().slice(0, 120);
-  return safe || "attachment";
+  return safeHermesAttachmentFilename(filename);
 }
